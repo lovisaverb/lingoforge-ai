@@ -463,7 +463,20 @@ class OpenAiCompatProvider(
                 if (includeTemperature) {
                     put("temperature", request.temperature)
                 }
-                putJsonObject("response_format") { put("type", "json_object") }
+                putJsonObject("response_format") {
+                    val useStrictSchema = ProviderCapabilityMatrix.forProvider(providerId).openAiStrictSchema &&
+                        (request.schemaKind == SchemaKind.ROLEPLAY_TURN || request.schemaKind == SchemaKind.PROBE_HELLO)
+                    if (useStrictSchema) {
+                        put("type", "json_schema")
+                        putJsonObject("json_schema") {
+                            put("name", request.schemaKind.name.lowercase())
+                            put("strict", true)
+                            put("schema", buildJsonSchemaObject(request.schemaKind))
+                        }
+                    } else {
+                        put("type", "json_object")
+                    }
+                }
                 putJsonArray("messages") {
                     addJsonObject { put("role", "system"); put("content", request.systemPolicy) }
                     for (m in request.history) {

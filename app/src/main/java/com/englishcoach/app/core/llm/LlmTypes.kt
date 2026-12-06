@@ -37,8 +37,12 @@ object ProviderCapabilityMatrix {
             jsonObjectWithRepair = true,
             audioTranscriptionMimeTypes = emptySet()
         )
-        ProviderId.DEEPSEEK,
+        ProviderId.DEEPSEEK -> ProviderCapabilities(
+            jsonObjectWithRepair = true,
+            audioTranscriptionMimeTypes = emptySet()
+        )
         ProviderId.XAI -> ProviderCapabilities(
+            openAiStrictSchema = true,
             jsonObjectWithRepair = true,
             audioTranscriptionMimeTypes = emptySet()
         )

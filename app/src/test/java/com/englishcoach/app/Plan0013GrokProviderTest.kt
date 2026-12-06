@@ -28,6 +28,7 @@ import com.englishcoach.app.core.security.ProviderConsentChecker
 import com.englishcoach.app.core.security.SecureHttpClientFactory
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import mockwebserver3.MockResponse
@@ -160,7 +161,9 @@ class Plan0013GrokProviderTest {
             assertEquals("Bearer xai-test", req1.headers["Authorization"])
             val bodyJson = Json.parseToJsonElement(req1.body!!.utf8()).jsonObject
             assertEquals("grok-4-1-fast-non-reasoning", bodyJson["model"]?.jsonPrimitive?.content)
-            assertEquals("json_object", bodyJson["response_format"]?.jsonObject?.get("type")?.jsonPrimitive?.content)
+            val rf = bodyJson["response_format"]?.jsonObject
+            assertEquals("json_schema", rf?.get("type")?.jsonPrimitive?.content)
+            assertEquals(true, rf?.get("json_schema")?.jsonObject?.get("strict")?.jsonPrimitive?.booleanOrNull)
             assertEquals("0.4", bodyJson["temperature"]?.jsonPrimitive?.content)
 
             val modelsRes = provider.listModels("xai-test")
