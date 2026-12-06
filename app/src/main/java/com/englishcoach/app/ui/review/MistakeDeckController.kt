@@ -48,7 +48,9 @@ data class DeckCollectionOption(
 data class PendingCardDeletion(
     val token: String = newUuid(),
     val card: MistakeCard,
-    val restoreSnapshot: MistakeDeckUiState
+    val originalIndex: Int,
+    val originalCollection: DeckCollection,
+    val autoSwitchedCollection: Boolean = false
 )
 
 data class MistakeDeckUiState(
@@ -295,10 +297,13 @@ internal class MistakeDeckSessionManager(
             val current = _ui.value
             val now = clock.nowEpochMs()
             val all = store.listMistakeCards()
+            val allById = all.associateBy { it.uuid }
+            val refreshedQueue = current.activeQueue.map { allById[it.uuid] ?: it }
             val meta = buildMetadata(all, current.pendingDeletion?.card?.uuid, now)
             _ui.value = current.copy(
                 collectionOptions = meta.options,
                 dueTodayCount = meta.dueTodayCount,
+                activeQueue = refreshedQueue,
                 allCardsCount = meta.visibleAll.size,
                 earliestNextDueEpochMs = meta.earliestNextDueEpochMs,
                 issueTypeStats = meta.stats,
@@ -377,7 +382,6 @@ internal class MistakeDeckSessionManager(
             }
             val base = _ui.value.copy(pendingDeletion = null)
             val target = base.currentCard ?: return
-            val snapshot = base
             val now = clock.nowEpochMs()
             val all = store.listMistakeCards()
             val meta = buildMetadata(all, excludedUuid = target.uuid, now = now)
@@ -427,7 +431,12 @@ internal class MistakeDeckSessionManager(
                 issueTypeStats = meta.stats,
                 currentCardIndex = nextIndex,
                 roundCompleted = nextRoundCompleted,
-                pendingDeletion = PendingCardDeletion(card = target, restoreSnapshot = snapshot),
+                pendingDeletion = PendingCardDeletion(
+                    card = target,
+                    originalIndex = base.currentCardIndex,
+                    originalCollection = base.selectedCollection,
+                    autoSwitchedCollection = nextCollection != base.selectedCollection
+                ),
                 answerInput = "",
                 showPreviousMistake = false,
                 showAnswerReveal = false,
@@ -438,9 +447,87 @@ internal class MistakeDeckSessionManager(
 
     suspend fun undoPendingDelete(token: String? = null) {
         mutex.withLock {
-            val pending = _ui.value.pendingDeletion ?: return
+            val current = _ui.value
+            val pending = current.pendingDeletion ?: return
             if (token != null && pending.token != token) return
-            _ui.value = pending.restoreSnapshot.copy(pendingDeletion = null)
+            val now = clock.nowEpochMs()
+            val all = store.listMistakeCards()
+            val allById = all.associateBy { it.uuid }
+            val meta = buildMetadata(all, excludedUuid = null, now = now)
+            val restoredCard = allById[pending.card.uuid] ?: pending.card
+
+            when {
+                pending.autoSwitchedCollection && current.selectedCollection == DeckCollection.AllCards -> {
+                    val targetCollection = resolveCollection(pending.originalCollection, meta.visibleAll)
+                    val queue = buildQueue(targetCollection, meta.visibleAll, now)
+                    val idx = queue.indexOfFirst { it.uuid == restoredCard.uuid }.takeIf { it >= 0 } ?: 0
+                    _ui.value = current.copy(
+                        selectedCollection = targetCollection,
+                        collectionOptions = meta.options,
+                        dueTodayCount = meta.dueTodayCount,
+                        activeQueue = queue,
+                        allCardsCount = meta.visibleAll.size,
+                        earliestNextDueEpochMs = meta.earliestNextDueEpochMs,
+                        issueTypeStats = meta.stats,
+                        currentCardIndex = idx,
+                        roundCompleted = false,
+                        pendingDeletion = null,
+                        answerInput = "",
+                        showPreviousMistake = false,
+                        showAnswerReveal = false,
+                        lastGrade = null
+                    )
+                }
+                current.selectedCollection != pending.originalCollection -> {
+                    val effective = resolveCollection(current.selectedCollection, meta.visibleAll)
+                    val queue = buildQueue(effective, meta.visibleAll, now)
+                    val currentUuid = current.currentCard?.uuid
+                    val idx = if (currentUuid != null) {
+                        queue.indexOfFirst { it.uuid == currentUuid }.takeIf { it >= 0 } ?: 0
+                    } else 0
+                    _ui.value = current.copy(
+                        selectedCollection = effective,
+                        collectionOptions = meta.options,
+                        dueTodayCount = meta.dueTodayCount,
+                        activeQueue = queue,
+                        allCardsCount = meta.visibleAll.size,
+                        earliestNextDueEpochMs = meta.earliestNextDueEpochMs,
+                        issueTypeStats = meta.stats,
+                        currentCardIndex = idx,
+                        roundCompleted = false,
+                        pendingDeletion = null
+                    )
+                }
+                else -> {
+                    val refreshed = current.activeQueue
+                        .mapNotNull { allById[it.uuid] }
+                        .filterNot { it.uuid == restoredCard.uuid }
+                    val insertIdx = pending.originalIndex.coerceIn(0, refreshed.size)
+                    val nextQueue = refreshed.toMutableList().apply { add(insertIdx, restoredCard) }
+                    val hasCardInteraction = current.lastGrade != null ||
+                        current.answerInput.isNotBlank() ||
+                        current.showPreviousMistake ||
+                        current.showAnswerReveal ||
+                        current.isGrading
+                    val nextIndex = when {
+                        current.roundCompleted -> insertIdx
+                        !hasCardInteraction && current.currentCardIndex == insertIdx -> insertIdx
+                        current.currentCardIndex >= insertIdx -> (current.currentCardIndex + 1).coerceAtMost(nextQueue.lastIndex)
+                        else -> current.currentCardIndex
+                    }
+                    _ui.value = current.copy(
+                        collectionOptions = meta.options,
+                        dueTodayCount = meta.dueTodayCount,
+                        activeQueue = nextQueue,
+                        allCardsCount = meta.visibleAll.size,
+                        earliestNextDueEpochMs = meta.earliestNextDueEpochMs,
+                        issueTypeStats = meta.stats,
+                        currentCardIndex = nextIndex,
+                        roundCompleted = false,
+                        pendingDeletion = null
+                    )
+                }
+            }
         }
     }
 

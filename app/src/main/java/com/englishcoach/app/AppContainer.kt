@@ -193,6 +193,7 @@ class AppContainer(val context: Context, dbName: String = "lingoforge_coach.db")
             ProviderId.ANTHROPIC -> AnthropicProvider(factory, originGuard, preferences)
             ProviderId.KIMI -> OpenAiCompatProvider(ProviderId.KIMI, { "https://api.moonshot.ai" }, factory, originGuard, preferences)
             ProviderId.DEEPSEEK -> OpenAiCompatProvider(ProviderId.DEEPSEEK, { "https://api.deepseek.com" }, factory, originGuard, preferences)
+            ProviderId.XAI -> OpenAiCompatProvider(ProviderId.XAI, { "https://api.x.ai" }, factory, originGuard, preferences)
             ProviderId.CUSTOM_OPENAI_COMPAT -> OpenAiCompatProvider(
                 ProviderId.CUSTOM_OPENAI_COMPAT,
                 { kotlinx.coroutines.runBlocking { preferences.current().customOpenAiBaseUrl } },
@@ -212,9 +213,7 @@ class AppContainer(val context: Context, dbName: String = "lingoforge_coach.db")
                 if (store.listPersonas().isEmpty()) {
                     SeedData.builtInPersonas(clock.nowEpochMs()).forEach { store.upsertPersona(it) }
                 }
-                if (store.listMistakeCards().isEmpty()) {
-                    store.upsertMistakeCard(SeedData.starterSampleMistakeCard(clock.nowEpochMs()))
-                }
+                seedStarterMistakeCardIfNeeded(store, clock.nowEpochMs())
             }
         }
         ttsManager.initializeNativeTts { _, _ -> }
@@ -259,4 +258,12 @@ class EnglishCoachApplication : Application() {
         container = AppContainer(this)
         container.initializeStartupAsync()
     }
+}
+
+internal suspend fun seedStarterMistakeCardIfNeeded(store: CoachStore, nowEpochMs: Long) {
+    if (store.isStarterSampleCardSeeded()) return
+    if (store.listMistakeCards().isEmpty()) {
+        store.upsertMistakeCard(SeedData.starterSampleMistakeCard(nowEpochMs))
+    }
+    store.markStarterSampleCardSeeded()
 }

@@ -368,20 +368,41 @@ class RoleplayEngine(
         chineseQuery: String,
         provider: LlmProvider,
         modelId: String,
-        apiKey: String
+        apiKey: String,
+        unfinishedMissions: List<MissionDef> = emptyList()
     ): LlmResult<List<SpeakingHelpSuggestion>> {
         if (modelId.isBlank()) {
             return LlmResult.AuthError(MISSING_MODEL_PROMPT_ZH, newUuid())
         }
-        val contextLines = recentDialogue.takeLast(4).joinToString("\n") {
-            val who = if (it.isUser) "Learner" else persona.aiRole
-            "$who: ${it.text}"
+        val (systemPolicy, userPayload) = if (chineseQuery.isNotBlank()) {
+            val contextLines = recentDialogue.takeLast(4).joinToString("\n") {
+                val who = if (it.isUser) "Learner" else persona.aiRole
+                "$who: ${it.text}"
+            }
+            PromptBuilder.speakingHelpSystemPolicy() to
+                "Scene: ${persona.universeOrScene}\nRecent:\n$contextLines\nLearnerQueryZh: $chineseQuery"
+        } else {
+            val contextLines = recentDialogue.takeLast(6).joinToString("\n") {
+                val who = if (it.isUser) "Learner" else persona.aiRole
+                "$who: ${it.text}"
+            }
+            val missionLines = unfinishedMissions.joinToString("\n") { "- ${it.descriptionZh}" }
+            val payload = buildString {
+                append("Scene: ${persona.universeOrScene}\n")
+                append("Recent:\n$contextLines\n")
+                append("UnfinishedMissions:")
+                if (missionLines.isNotEmpty()) {
+                    append("\n")
+                    append(missionLines)
+                }
+            }
+            PromptBuilder.speakingHelpNextLineSystemPolicy() to payload
         }
         val req = LlmRequest(
             providerId = provider.providerId,
             modelId = modelId,
-            systemPolicy = PromptBuilder.speakingHelpSystemPolicy(),
-            userPayload = "Scene: ${persona.universeOrScene}\nRecent:\n$contextLines\nLearnerQueryZh: $chineseQuery",
+            systemPolicy = systemPolicy,
+            userPayload = userPayload,
             schemaKind = SchemaKind.SPEAKING_HELP,
             logicalOperationKey = "speaking_help:${newUuid()}",
             operationType = "SPEAKING_HELP"

@@ -703,6 +703,23 @@ class SqliteCoachStore(context: Context, dbName: String = "lingoforge_coach.db")
         }
     }
 
+    override suspend fun isStarterSampleCardSeeded(): Boolean = withContext(Dispatchers.IO) {
+        db.query(
+            "SELECT 1 FROM app_meta WHERE meta_key = ?",
+            arrayOf("starter_sample_card_seeded")
+        ).use { c -> c.moveToFirst() }
+    }
+
+    override suspend fun markStarterSampleCardSeeded() {
+        withContext(Dispatchers.IO) {
+            val cv = ContentValues().apply {
+                put("meta_key", "starter_sample_card_seeded")
+                put("meta_value", "1")
+            }
+            upsertRow("app_meta", cv, "meta_key = ?", arrayOf("starter_sample_card_seeded"))
+        }
+    }
+
     override suspend fun clearAllUserContentForReplace() {
         withContext(Dispatchers.IO) {
             db.delete("mistake_review_events", null, null)

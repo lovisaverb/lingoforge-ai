@@ -59,5 +59,8 @@ interface CoachStore {
     suspend fun isPersonaVoiceInferred(personaUuid: String): Boolean
     suspend fun markPersonaVoiceInferred(personaUuid: String)
 
+    suspend fun isStarterSampleCardSeeded(): Boolean
+    suspend fun markStarterSampleCardSeeded()
+
     suspend fun clearAllUserContentForReplace()
 }

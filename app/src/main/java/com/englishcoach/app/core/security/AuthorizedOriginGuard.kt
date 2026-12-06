@@ -61,6 +61,7 @@ class AuthorizedOriginGuard private constructor(
             OriginSpec("https", "api.moonshot.ai", 443)
         ),
         ProviderId.DEEPSEEK to listOf(OriginSpec("https", "api.deepseek.com", 443)),
+        ProviderId.XAI to listOf(OriginSpec("https", "api.x.ai", 443)),
         ProviderId.FISH_AUDIO to listOf(OriginSpec("https", "api.fish.audio", 443)),
         ProviderId.ELEVENLABS to listOf(OriginSpec("https", "api.elevenlabs.io", 443))
     )

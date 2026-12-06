@@ -20,7 +20,8 @@ val CHAT_LLM_PROVIDERS: Set<ProviderId> = setOf(
     ProviderId.OPENAI,
     ProviderId.ANTHROPIC,
     ProviderId.KIMI,
-    ProviderId.DEEPSEEK
+    ProviderId.DEEPSEEK,
+    ProviderId.XAI
 )
 
 fun ProviderId.displayLabel(): String = when (this) {
@@ -29,6 +30,7 @@ fun ProviderId.displayLabel(): String = when (this) {
     ProviderId.ANTHROPIC -> "Claude"
     ProviderId.KIMI -> "Kimi"
     ProviderId.DEEPSEEK -> "DeepSeek"
+    ProviderId.XAI -> "Grok"
     ProviderId.FISH_AUDIO -> "Fish Audio"
     ProviderId.ELEVENLABS -> "ElevenLabs"
     ProviderId.CUSTOM_OPENAI_COMPAT -> "Custom OpenAI"
@@ -37,7 +39,8 @@ fun ProviderId.displayLabel(): String = when (this) {
 fun validateSingleApiKeyInput(rawKey: String): Result<String> {
     val cleaned = rawKey.trim()
     val skCount = Regex("sk-", RegexOption.IGNORE_CASE).findAll(cleaned).count()
-    if (skCount >= 2) {
+    val xaiCount = Regex("xai-", RegexOption.IGNORE_CASE).findAll(cleaned).count()
+    if (skCount >= 2 || xaiCount >= 2) {
         return Result.failure(IllegalArgumentException("看起來貼了兩把金鑰，請只貼一把"))
     }
     return Result.success(cleaned)
@@ -64,6 +67,13 @@ private val NON_CHAT_KEYWORDS = listOf(
     "aqa",
     "learnlm",
     "gemma"
+)
+
+private val XAI_EXCLUDED_KEYWORDS = listOf(
+    "imagine",
+    "video",
+    "code",
+    "build"
 )
 
 private val HIGH_OR_EXP_KEYWORDS = listOf(
@@ -93,7 +103,7 @@ private fun extractVersion(id: String): Pair<Int, Int> {
     Regex("""(?:^|-)(\d+)-(\d+)(?:-|$)""").find(cleaned)?.let { m ->
         return (m.groupValues[1].toIntOrNull() ?: 0) to (m.groupValues[2].toIntOrNull() ?: 0)
     }
-    Regex("""(?:gemini-|gpt-|kimi-k|deepseek-v?|moonshot-v|claude-(?:haiku-|sonnet-|opus-)?|^o)(\d+)""").find(cleaned)?.let { m ->
+    Regex("""(?:gemini-|gpt-|kimi-k|deepseek-v?|grok-|moonshot-v|claude-(?:haiku-|sonnet-|opus-)?|^o)(\d+)""").find(cleaned)?.let { m ->
         return (m.groupValues[1].toIntOrNull() ?: 0) to 0
     }
     return 0 to 0
@@ -104,6 +114,7 @@ private fun preferredBucket(provider: ProviderId, lower: String): Int = when (pr
     ProviderId.OPENAI -> if ("mini" in lower || "nano" in lower) 0 else 1
     ProviderId.ANTHROPIC -> if ("haiku" in lower || "sonnet" in lower) 0 else 1
     ProviderId.DEEPSEEK -> if ("flash" in lower) 0 else 1
+    ProviderId.XAI -> if ("fast" in lower || "mini" in lower) 0 else 1
     ProviderId.KIMI,
     ProviderId.CUSTOM_OPENAI_COMPAT,
     ProviderId.FISH_AUDIO,
@@ -127,6 +138,11 @@ private fun subTierRank(provider: ProviderId, lower: String): Int = when (provid
         else -> 2
     }
     ProviderId.DEEPSEEK -> if ("flash" in lower) 0 else 1
+    ProviderId.XAI -> when {
+        "non-reasoning" in lower -> 0
+        "reasoning" in lower -> 2
+        else -> 1
+    }
     else -> 0
 }
 
@@ -143,7 +159,8 @@ fun filterPracticeModels(provider: ProviderId, ids: List<String>): List<String> 
 
     val nonChat = normalized.filter { id ->
         val lower = id.lowercase()
-        NON_CHAT_KEYWORDS.none { kw -> kw in lower }
+        NON_CHAT_KEYWORDS.none { kw -> kw in lower } &&
+            (provider != ProviderId.XAI || XAI_EXCLUDED_KEYWORDS.none { kw -> kw in lower })
     }
 
     val withoutHighOrExp = nonChat.filter { id ->

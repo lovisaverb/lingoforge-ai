@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,13 +24,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,6 +106,9 @@ fun RoleplayRoute(
     if (state.showSpeakingHelpSheet) {
         SpeakingHelpDialog(
             suggestions = state.helpSuggestions,
+            wasBlankQueryResult = state.helpWasBlankQuery,
+            unfinishedMissions = state.helpUnfinishedMissions,
+            errorMessage = state.helpErrorMessage,
             isLoading = state.isLoadingHelp,
             onAsk = { controller.requestSpeakingHelp(it) },
             onSpeak = { controller.speakMessage(it) },
@@ -234,7 +243,7 @@ private fun RoleplayHubView(
                         onOpenBuilder()
                     }
                 },
-                icon = { Icon(Icons.Default.Add, contentDescription = "AI 建角色") },
+                icon = { Icon(Icons.Default.Add, contentDescription = if (fabExpanded) null else "AI 建角色") },
                 text = { Text("AI 建角色", maxLines = 1) },
                 modifier = Modifier.testTag("create_persona_fab")
             )
@@ -1025,8 +1034,11 @@ private fun PersonaBuilderDialog(
 }
 
 @Composable
-private fun SpeakingHelpDialog(
+internal fun SpeakingHelpDialog(
     suggestions: List<SpeakingHelpSuggestion>,
+    wasBlankQueryResult: Boolean,
+    unfinishedMissions: List<MissionDef>,
+    errorMessage: String?,
     isLoading: Boolean,
     onAsk: (String) -> Unit,
     onSpeak: (String) -> Unit,
@@ -1034,14 +1046,84 @@ private fun SpeakingHelpDialog(
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { focusRequester.requestFocus() }
+        keyboardController?.show()
+    }
+
+    val submitQuery = {
+        if (!isLoading) {
+            keyboardController?.hide()
+            val normalized = query.trim()
+            onAsk(if (normalized.isEmpty()) "" else normalized)
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("🪄 卡詞救星（不中斷劇情）") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(query, { query = it }, label = { Text("輸入想講的中文（例如：這家店只收現金）") })
-                Button(onClick = { onAsk(query) }, enabled = query.isNotBlank() && !isLoading) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { Text("想講的中文（可留空）") },
+                    placeholder = { Text("例如：這家店只收現金") },
+                    supportingText = { Text("留空直接按：依目前對話幫你想下一句") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submitQuery() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .testTag("speaking_help_input")
+                )
+                Button(
+                    onClick = { submitQuery() },
+                    enabled = !isLoading,
+                    modifier = Modifier.testTag("speaking_help_ask_button")
+                ) {
                     Text(if (isLoading) "查詢中..." else "幫我想怎麼說")
+                }
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("speaking_help_error")
+                    )
+                }
+                if (wasBlankQueryResult && suggestions.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (unfinishedMissions.isNotEmpty()) {
+                                Text(
+                                    "💡 試著把對話帶向還沒完成的任務：",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                unfinishedMissions.forEach { mission ->
+                                    Text("• ${mission.descriptionZh}", style = MaterialTheme.typography.bodySmall)
+                                }
+                            } else {
+                                Text(
+                                    "✅ 任務都完成了，可以繼續自由聊，或結束對話看成績單",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
                 }
                 suggestions.forEach { sug ->
                     ElevatedCard(onClick = { onPick(sug.english) }, modifier = Modifier.fillMaxWidth()) {

@@ -30,6 +30,7 @@ enum class ProviderId {
     ANTHROPIC,
     KIMI,
     DEEPSEEK,
+    XAI,
     CUSTOM_OPENAI_COMPAT,
     FISH_AUDIO,
     ELEVENLABS

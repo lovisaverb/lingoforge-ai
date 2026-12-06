@@ -15,7 +15,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
-import java.net.SocketTimeoutException
+import java.io.InterruptedIOException
 import java.util.Base64
 
 internal fun buildJsonSchemaObject(kind: SchemaKind): JsonObject = when (kind) {
@@ -203,7 +203,7 @@ class GeminiProvider(
                 }
             } catch (e: RedirectBlockedException) {
                 LlmResult.RedirectBlocked(e.message ?: "跨站轉址已阻擋", attemptId)
-            } catch (e: SocketTimeoutException) {
+            } catch (e: InterruptedIOException) {
                 LlmResult.OutcomeUnknown("請求逾時（遠端可能已受理並計費）: ${e.message}", attemptId)
             } catch (e: Throwable) {
                 LlmResult.NetworkError(e.message ?: "網路錯誤", attemptId)
@@ -305,7 +305,7 @@ class GeminiProvider(
             }
         } catch (e: RedirectBlockedException) {
             LlmResult.RedirectBlocked(e.message ?: "跨站轉址已阻擋", attemptId)
-        } catch (e: SocketTimeoutException) {
+        } catch (e: InterruptedIOException) {
             LlmResult.OutcomeUnknown("音檔轉錄逾時: ${e.message}", attemptId)
         } catch (e: Throwable) {
             LlmResult.NetworkError(e.message ?: "音檔轉錄網路錯誤", attemptId)
@@ -392,7 +392,7 @@ class OpenAiCompatProvider(
                 }
             } catch (e: RedirectBlockedException) {
                 LlmResult.RedirectBlocked(e.message ?: "跨站轉址已阻擋", attemptId)
-            } catch (e: SocketTimeoutException) {
+            } catch (e: InterruptedIOException) {
                 LlmResult.OutcomeUnknown("請求逾時: ${e.message}", attemptId)
             } catch (e: Throwable) {
                 LlmResult.NetworkError(e.message ?: "網路錯誤", attemptId)
@@ -538,7 +538,7 @@ class OpenAiCompatProvider(
             }
         } catch (e: RedirectBlockedException) {
             LlmResult.RedirectBlocked(e.message ?: "轉址已阻擋", attemptId)
-        } catch (e: SocketTimeoutException) {
+        } catch (e: InterruptedIOException) {
             LlmResult.OutcomeUnknown("轉錄逾時", attemptId)
         } catch (e: Throwable) {
             LlmResult.NetworkError(e.message ?: "網路錯誤", attemptId)
@@ -649,7 +649,7 @@ class AnthropicProvider(
                 }
             } catch (e: RedirectBlockedException) {
                 LlmResult.RedirectBlocked(e.message ?: "跨站轉址已阻擋", attemptId)
-            } catch (e: SocketTimeoutException) {
+            } catch (e: InterruptedIOException) {
                 LlmResult.OutcomeUnknown("Anthropic 請求逾時", attemptId)
             } catch (e: Throwable) {
                 LlmResult.NetworkError(e.message ?: "網路錯誤", attemptId)

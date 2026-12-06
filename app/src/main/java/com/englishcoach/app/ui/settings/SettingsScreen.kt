@@ -144,6 +144,7 @@ fun SettingsRoute(
                                 ProviderId.ANTHROPIC,
                                 ProviderId.KIMI,
                                 ProviderId.DEEPSEEK,
+                                ProviderId.XAI,
                                 ProviderId.FISH_AUDIO,
                                 ProviderId.ELEVENLABS
                             )

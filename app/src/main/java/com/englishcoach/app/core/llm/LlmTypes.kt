@@ -37,7 +37,8 @@ object ProviderCapabilityMatrix {
             jsonObjectWithRepair = true,
             audioTranscriptionMimeTypes = emptySet()
         )
-        ProviderId.DEEPSEEK -> ProviderCapabilities(
+        ProviderId.DEEPSEEK,
+        ProviderId.XAI -> ProviderCapabilities(
             jsonObjectWithRepair = true,
             audioTranscriptionMimeTypes = emptySet()
         )
@@ -164,7 +165,7 @@ object PricingEstimator {
             ProviderId.OPENAI -> if ("mini" in lower || "nano" in lower) 0.25 to 1.00 else 2.50 to 10.00
             ProviderId.ANTHROPIC -> if ("haiku" in lower) 0.80 to 4.00 else 3.00 to 15.00
             ProviderId.KIMI -> 0.60 to 2.40
-            ProviderId.DEEPSEEK -> return null to true
+            ProviderId.DEEPSEEK, ProviderId.XAI -> return null to true
             ProviderId.CUSTOM_OPENAI_COMPAT -> return 0.0 to false
             ProviderId.FISH_AUDIO, ProviderId.ELEVENLABS -> return null to true
         }

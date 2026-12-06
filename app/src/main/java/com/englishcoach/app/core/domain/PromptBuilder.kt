@@ -121,6 +121,16 @@ Return JSON: {"suggestions":[{"english":"...","noteZh":"..."}]} with 2 to 3 natu
 [/IMMUTABLE_SYSTEM_POLICY]
     """.trimIndent()
 
+    fun speakingHelpNextLineSystemPolicy(): String = """
+[IMMUTABLE_SYSTEM_POLICY]
+The learner does not know what to say next during an English roleplay.
+Based on the recent dialogue, suggest 2 to 3 natural modern English lines the learner can say next that directly respond to and connect naturally with the AI partner's latest line, matching the scene register.
+- If UnfinishedMissions is non-empty, steer the suggestions toward advancing one of the unfinished missions where natural; in `noteZh` (Traditional Chinese), explain the line's meaning, when it fits, and which mission it helps advance.
+- If UnfinishedMissions is empty (all missions completed), suggest lines that naturally continue the conversation; in `noteZh` (Traditional Chinese), explain the line's meaning and nuance.
+Return JSON only: {"suggestions":[{"english":"...","noteZh":"..."}]}
+[/IMMUTABLE_SYSTEM_POLICY]
+    """.trimIndent()
+
     fun examEvaluationSystemPolicy(taskKind: ExamTaskKind): String = """
 [IMMUTABLE_SYSTEM_POLICY]
 You are an objective English text-dimension evaluator for task ${taskKind.name}.

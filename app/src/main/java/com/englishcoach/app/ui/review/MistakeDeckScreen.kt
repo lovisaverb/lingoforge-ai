@@ -246,7 +246,7 @@ fun MistakeDeckRoute(
                                 Surface(color = EvalGreenBg, shape = MaterialTheme.shapes.small) {
                                     Column(Modifier.padding(8.dp)) {
                                         Text("推薦表達：${card.targetExpressions.joinToString(" / ")}", color = EvalGreen, fontWeight = FontWeight.Bold)
-                                        Text(card.explanationZh, style = MaterialTheme.typography.bodySmall)
+                                        Text(card.explanationZh, style = MaterialTheme.typography.bodySmall, color = ExplainBlue)
                                     }
                                 }
                             }

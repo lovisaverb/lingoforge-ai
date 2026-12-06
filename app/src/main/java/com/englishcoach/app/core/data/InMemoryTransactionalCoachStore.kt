@@ -20,6 +20,7 @@ class InMemoryTransactionalCoachStore : CoachStore {
     private val usageLedger = linkedMapOf<String, ApiUsageEntry>()
     private val learningCommits = linkedMapOf<String, Long>()
     private val voiceInferredPersonas = linkedSetOf<String>()
+    private var starterSampleCardSeeded: Boolean = false
 
     private data class Snapshot(
         val gen: Long,
@@ -33,7 +34,8 @@ class InMemoryTransactionalCoachStore : CoachStore {
         val reviewEvents: Map<String, MistakeReviewEvent>,
         val usageLedger: Map<String, ApiUsageEntry>,
         val learningCommits: Map<String, Long>,
-        val voiceInferredPersonas: Set<String>
+        val voiceInferredPersonas: Set<String>,
+        val starterSampleCardSeeded: Boolean
     )
 
     private fun capture() = Snapshot(
@@ -48,7 +50,8 @@ class InMemoryTransactionalCoachStore : CoachStore {
         reviewEvents = reviewEvents.toMap(),
         usageLedger = usageLedger.toMap(),
         learningCommits = learningCommits.toMap(),
-        voiceInferredPersonas = voiceInferredPersonas.toSet()
+        voiceInferredPersonas = voiceInferredPersonas.toSet(),
+        starterSampleCardSeeded = starterSampleCardSeeded
     )
 
     private fun restore(s: Snapshot) {
@@ -64,6 +67,7 @@ class InMemoryTransactionalCoachStore : CoachStore {
         usageLedger.clear(); usageLedger.putAll(s.usageLedger)
         learningCommits.clear(); learningCommits.putAll(s.learningCommits)
         voiceInferredPersonas.clear(); voiceInferredPersonas.addAll(s.voiceInferredPersonas)
+        starterSampleCardSeeded = s.starterSampleCardSeeded
     }
 
     override suspend fun <T> runInTransaction(block: suspend () -> T): T {
@@ -234,6 +238,12 @@ class InMemoryTransactionalCoachStore : CoachStore {
 
     override suspend fun markPersonaVoiceInferred(personaUuid: String) {
         voiceInferredPersonas += personaUuid
+    }
+
+    override suspend fun isStarterSampleCardSeeded(): Boolean = starterSampleCardSeeded
+
+    override suspend fun markStarterSampleCardSeeded() {
+        starterSampleCardSeeded = true
     }
 
     override suspend fun clearAllUserContentForReplace() {

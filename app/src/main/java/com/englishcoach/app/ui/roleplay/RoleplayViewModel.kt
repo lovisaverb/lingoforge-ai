@@ -122,6 +122,9 @@ data class RoleplayUiState(
     val pendingDeletePersona: PersonaCard? = null,
     val showSpeakingHelpSheet: Boolean = false,
     val helpSuggestions: List<SpeakingHelpSuggestion> = emptyList(),
+    val helpWasBlankQuery: Boolean = false,
+    val helpUnfinishedMissions: List<MissionDef> = emptyList(),
+    val helpErrorMessage: String? = null,
     val isLoadingHelp: Boolean = false,
     val switchOfferProviders: List<ProviderId> = emptyList(),
     val pendingSwitchError: String? = null,
@@ -449,36 +452,77 @@ class RoleplayController(private val container: AppContainer) {
     }
 
     fun openSpeakingHelp() {
-        _ui.update { it.copy(showSpeakingHelpSheet = true, helpSuggestions = emptyList()) }
+        _ui.update {
+            it.copy(
+                showSpeakingHelpSheet = true,
+                helpSuggestions = emptyList(),
+                helpWasBlankQuery = false,
+                helpUnfinishedMissions = emptyList(),
+                helpErrorMessage = null
+            )
+        }
     }
 
     fun closeSpeakingHelp() {
-        _ui.update { it.copy(showSpeakingHelpSheet = false) }
+        _ui.update { it.copy(showSpeakingHelpSheet = false, helpErrorMessage = null) }
     }
 
     fun requestSpeakingHelp(chineseQuery: String) {
-        val persona = _ui.value.activePersona ?: return
-        if (chineseQuery.isBlank()) return
+        val stateSnapshot = _ui.value
+        val persona = stateSnapshot.activePersona ?: return
+        val trimmedQuery = chineseQuery.trim()
+        val isBlankQuery = trimmedQuery.isEmpty()
+        val completedIds = stateSnapshot.activeSession?.completedMissionIds.orEmpty().toSet()
+        val unfinishedMissions = persona.missions.filter { it.id !in completedIds }
+        _ui.update { it.copy(helpErrorMessage = null) }
         container.appScope.launch {
             val prefs = container.preferences.current()
             val pid = prefs.activeLlmProvider
             val key = (container.vault.getSlotState(pid) as? CredentialSlotState.Valid)?.apiKey
             if (key == null) {
-                _ui.update { it.copy(statusBanner = "請先設定 ${pid.name} API Key") }
+                _ui.update { it.copy(helpErrorMessage = "請先設定 ${pid.name} API Key") }
                 return@launch
             }
             if (prefs.activeLlmModel.isBlank()) {
-                _ui.update { it.copy(statusBanner = com.englishcoach.app.core.llm.MISSING_MODEL_PROMPT_ZH) }
+                _ui.update { it.copy(helpErrorMessage = com.englishcoach.app.core.llm.MISSING_MODEL_PROMPT_ZH) }
                 return@launch
             }
-            _ui.update { it.copy(isLoadingHelp = true) }
+            if (!prefs.isDataAuthorized(pid, DataCategory.CHAT_TEXT)) {
+                container.preferences.setDataCategoryConsent(pid, DataCategory.CHAT_TEXT, true)
+            }
+            _ui.update { it.copy(isLoadingHelp = true, helpErrorMessage = null) }
             val recent = _ui.value.messages.map { it.message }
             val res = container.roleplayEngine.askSpeakingHelp(
-                persona, recent, chineseQuery, container.providerFor(pid), prefs.activeLlmModel, key
+                persona = persona,
+                recentDialogue = recent,
+                chineseQuery = trimmedQuery,
+                provider = container.providerFor(pid),
+                modelId = prefs.activeLlmModel,
+                apiKey = key,
+                unfinishedMissions = unfinishedMissions
             )
             when (res) {
-                is LlmResult.Ok -> _ui.update { it.copy(isLoadingHelp = false, helpSuggestions = res.value) }
-                else -> _ui.update { it.copy(isLoadingHelp = false, statusBanner = "卡詞救星取得失敗，請檢查連線或金鑰") }
+                is LlmResult.Ok -> _ui.update {
+                    it.copy(
+                        isLoadingHelp = false,
+                        helpSuggestions = res.value,
+                        helpWasBlankQuery = isBlankQuery,
+                        helpUnfinishedMissions = if (isBlankQuery) unfinishedMissions else emptyList(),
+                        helpErrorMessage = null
+                    )
+                }
+                is LlmResult.OutcomeUnknown -> _ui.update {
+                    it.copy(
+                        isLoadingHelp = false,
+                        helpErrorMessage = "等待 AI 回應逾時，請再按一次"
+                    )
+                }
+                else -> _ui.update {
+                    it.copy(
+                        isLoadingHelp = false,
+                        helpErrorMessage = "卡詞救星取得失敗，請檢查連線或金鑰"
+                    )
+                }
             }
         }
     }
@@ -487,7 +531,8 @@ class RoleplayController(private val container: AppContainer) {
         _ui.update {
             it.copy(
                 inputText = english,
-                showSpeakingHelpSheet = false
+                showSpeakingHelpSheet = false,
+                helpErrorMessage = null
             )
         }
     }
@@ -681,7 +726,7 @@ class RoleplayController(private val container: AppContainer) {
     }
 
     private suspend fun listOtherValidLlmProviders(current: ProviderId): List<ProviderId> {
-        val candidates = listOf(ProviderId.GEMINI, ProviderId.OPENAI, ProviderId.ANTHROPIC, ProviderId.KIMI, ProviderId.DEEPSEEK)
+        val candidates = listOf(ProviderId.GEMINI, ProviderId.OPENAI, ProviderId.ANTHROPIC, ProviderId.KIMI, ProviderId.DEEPSEEK, ProviderId.XAI)
         return candidates.filter { it != current && container.vault.getSlotState(it) is CredentialSlotState.Valid }
     }
 
