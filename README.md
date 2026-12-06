@@ -29,7 +29,7 @@ The app's interface is in Traditional Chinese, and the English being taught is m
 - Tap a status to open the details: the corrected sentence, why it was wrong, and other ways to say it.
 - Old-fashioned or overly formal phrasing gets a separate "too formal" reminder with a modern alternative. These lines still count as natural, and they don't become flashcards.
 - Each scene has missions to complete, and a session report at the end.
-- A "stuck word" helper suggests how to say what you mean.
+- A "stuck" helper suggests how to say what you mean. Leave it blank and it suggests what to say next, steering you toward the missions you haven't finished.
 - Display modes: corrections can expand automatically, or stay collapsed so the conversation flows.
 
 **Mistake flashcards (SM-2)**
@@ -51,7 +51,8 @@ The app's interface is in Traditional Chinese, and the English being taught is m
 
 The app has no backend. You paste your own API key, and requests go straight from the phone to the provider.
 
-- Chat and grading: Google Gemini, OpenAI, Anthropic Claude, Kimi (Moonshot) and DeepSeek. Grok (xAI) is in progress.
+- Chat and grading: Google Gemini, OpenAI, Anthropic Claude, xAI Grok, Kimi (Moonshot) and DeepSeek.
+- With Grok, the fast `grok-4.20` non-reasoning model is picked by default; in our tests a reply with its grading came back in about 2–3 seconds.
 - A "test connection" button finds which models your key can use and only lists models that answer.
 - Keys are encrypted with Android Keystore (AES-256-GCM).
 - Each provider can only reach its own pinned HTTPS origin, and cross-site redirects are blocked.
@@ -61,12 +62,12 @@ The app has no backend. You paste your own API key, and requests go straight fro
 
 - Kotlin 2.4, Jetpack Compose (Material 3), minSdk 28, targetSdk 36.
 - Structured LLM output for roleplay grading:
-  - Gemini and OpenAI use JSON schemas with enums.
+  - Gemini, OpenAI and xAI Grok use strict JSON schemas with enums.
   - Claude uses a tool schema.
   - Other providers use JSON mode with validation and repair.
   - Prompts are versioned.
 - Grading failures are explained in plain language, for example an expired key, quota used up, or the provider being overloaded. You can retry a failed grade.
-- 56 JVM unit tests and 21 instrumented UI tests. Every build runs the unit tests in GitHub Actions.
+- 67 JVM unit tests and 24 instrumented UI tests. Every build runs the unit tests in GitHub Actions.
 
 ## How it's built
 
