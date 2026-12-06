@@ -1,0 +1,37 @@
+{
+  "capturedAt": "2026-11-29",
+  "model": "gemini-3.5-flash",
+  "learnerUtterance": "Hey Bilbo, I want eat some cake, you have?",
+  "persona": "persona-lotr-bag-end",
+  "modelText": {
+    "roleplayReply": "Oh, hello Gandalf! Please, sit down. I don't have cake, but I just freshly baked some warm scones and an apple pie! Would you like a cup of tea to go with them?",
+    "completedMissions": [],
+    "evaluation": {
+      "status": "NEEDS_IMPROVEMENT",
+      "intendedMeaningZh": "嗨，比爾博，我想吃點蛋糕，你有嗎？",
+      "correctedText": "Hey Bilbo, I want to eat some cake. Do you have any?",
+      "learningPointKey": "want to + V / Do you have...",
+      "issues": [
+        {
+          "span": "want eat",
+          "type": "GRAMMAR",
+          "severity": 2,
+          "fix": "want to eat",
+          "whyZh": "動詞 want 後面接另一個動詞時，需要加上 to（want to + 動詞原形）。"
+        },
+        {
+          "span": "you have?",
+          "type": "GRAMMAR",
+          "severity": 2,
+          "fix": "Do you have any?",
+          "whyZh": "形成英文疑問句時，通常需要加上助動詞，例如 \"Do you have any?\" 或 \"Have you got any?\"。"
+        }
+      ],
+      "alternatives": [
+        "Hey Bilbo, I'd love some cake. Do you have any?",
+        "Hi Bilbo, do you have any cake I could have?"
+      ],
+      "modernEquivalentForCharacter": ""
+    }
+  }
+}

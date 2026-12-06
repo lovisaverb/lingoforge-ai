@@ -1,0 +1,103 @@
+{
+  "examType": "IELTS",
+  "configVersion": "ielts_v1.0",
+  "totalMinutes": 13,
+  "targetLevels": ["Band 5.5", "Band 6.5", "Band 7.5", "Band 8.5"],
+  "items": [
+    {
+      "index": 0,
+      "taskKind": "IELTS_PART1",
+      "titleZh": "IELTS Part 1 — 日常暖身 (1/3)",
+      "stimulusHeader": "Part 1: Home City & Daily Routine",
+      "promptText": "Let's talk about where you live. What do you enjoy most about your neighborhood?",
+      "prepSeconds": 0,
+      "speakSeconds": 35,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 1,
+      "taskKind": "IELTS_PART1",
+      "titleZh": "IELTS Part 1 — 日常暖身 (2/3)",
+      "stimulusHeader": "Part 1: Technology & Focus",
+      "promptText": "How often do you take breaks from digital screens during a typical workday?",
+      "prepSeconds": 0,
+      "speakSeconds": 35,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 2,
+      "taskKind": "IELTS_PART1",
+      "titleZh": "IELTS Part 1 — 日常暖身 (3/3)",
+      "stimulusHeader": "Part 1: Public Transport",
+      "promptText": "Do people in your city prefer public transportation or private vehicles?",
+      "prepSeconds": 0,
+      "speakSeconds": 35,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 3,
+      "taskKind": "IELTS_PART2_LONG_TURN",
+      "titleZh": "IELTS Part 2 — 題卡長獨白 (60s 準備 + 120s 作答)",
+      "stimulusHeader": "Describe a practical skill you learned outside school.",
+      "promptText": "You have 1 minute to prepare and 1 to 2 minutes to speak about a practical skill you learned outside school.",
+      "cueCardBullets": [
+        "What the skill is and when you learned it",
+        "How or from whom you learned it",
+        "What challenges you faced while practicing",
+        "And explain why this skill has been useful in your daily life."
+      ],
+      "prepSeconds": 60,
+      "speakSeconds": 120,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 4,
+      "taskKind": "IELTS_PART2_ROUNDING",
+      "titleZh": "IELTS Part 2 — 收尾追問",
+      "stimulusHeader": "Part 2 Rounding-off Question",
+      "promptText": "Would you recommend learning this skill to younger people today?",
+      "prepSeconds": 0,
+      "speakSeconds": 25,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 5,
+      "taskKind": "IELTS_PART3",
+      "titleZh": "IELTS Part 3 — 抽象深入討論 (1/3)",
+      "stimulusHeader": "Part 3: Skill Acquisition & Society",
+      "promptText": "Why do some practical skills remain valuable even as automation and AI advance rapidly?",
+      "fallbackFollowUpPrompts": [
+        "Why do some practical skills remain valuable even as automation and AI advance rapidly?"
+      ],
+      "prepSeconds": 0,
+      "speakSeconds": 55,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 6,
+      "taskKind": "IELTS_PART3",
+      "titleZh": "IELTS Part 3 — 抽象深入討論 (2/3)",
+      "stimulusHeader": "Part 3: Education vs. Hands-on Training",
+      "promptText": "Should schools devote more class hours to practical life skills rather than purely academic subjects?",
+      "fallbackFollowUpPrompts": [
+        "Should schools devote more class hours to practical life skills rather than purely academic subjects?"
+      ],
+      "prepSeconds": 0,
+      "speakSeconds": 55,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 7,
+      "taskKind": "IELTS_PART3",
+      "titleZh": "IELTS Part 3 — 抽象深入討論 (3/3)",
+      "stimulusHeader": "Part 3: Lifelong Learning",
+      "promptText": "In what ways does learning new skills later in life benefit both individuals and employers?",
+      "fallbackFollowUpPrompts": [
+        "In what ways does learning new skills later in life benefit both individuals and employers?"
+      ],
+      "prepSeconds": 0,
+      "speakSeconds": 55,
+      "audioPlayCount": 1
+    }
+  ]
+}

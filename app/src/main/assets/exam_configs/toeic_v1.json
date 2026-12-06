@@ -1,0 +1,128 @@
+{
+  "examType": "TOEIC",
+  "configVersion": "toeic_v1.0",
+  "totalMinutes": 20,
+  "targetLevels": ["Target 110", "Target 140", "Target 170", "Target 190"],
+  "items": [
+    {
+      "index": 0,
+      "taskKind": "TOEIC_READ_ALOUD",
+      "titleZh": "Q1 朗讀短文 (僅供節奏練習)",
+      "stimulusHeader": "Q1: Read a Text Aloud (45s 準備 / 45s 朗讀)",
+      "promptText": "Welcome to the annual Pacific Design Expo. Before entering the main exhibition hall, please pick up your visitor badge at the registration counter on your left.",
+      "prepSeconds": 45,
+      "speakSeconds": 45,
+      "audioPlayCount": 0,
+      "practiceOnly": true
+    },
+    {
+      "index": 1,
+      "taskKind": "TOEIC_READ_ALOUD",
+      "titleZh": "Q2 朗讀短文 (僅供節奏練習)",
+      "stimulusHeader": "Q2: Read a Text Aloud (45s 準備 / 45s 朗讀)",
+      "promptText": "Attention all passengers on flight 408 to Seattle. Boarding will begin in fifteen minutes at Gate 12. Please have your boarding pass and photo ID ready.",
+      "prepSeconds": 45,
+      "speakSeconds": 45,
+      "audioPlayCount": 0,
+      "practiceOnly": true
+    },
+    {
+      "index": 2,
+      "taskKind": "TOEIC_PICTURE_DESC",
+      "titleZh": "Q3 看圖描述 — 會議室討論",
+      "stimulusHeader": "Q3: Describe a Picture (45s 準備 / 30s 作答)",
+      "promptText": "Describe the picture in as much detail as you can.",
+      "vectorSceneId": "office_meeting",
+      "groundTruthNotes": "A modern office conference room with a large table, laptop, presentation chart on a wall display, coffee cups, and colleagues discussing a project.",
+      "prepSeconds": 45,
+      "speakSeconds": 30,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 3,
+      "taskKind": "TOEIC_PICTURE_DESC",
+      "titleZh": "Q4 看圖描述 — 咖啡館與街景",
+      "stimulusHeader": "Q4: Describe a Picture (45s 準備 / 30s 作答)",
+      "promptText": "Describe the picture in as much detail as you can.",
+      "vectorSceneId": "cafe_counter",
+      "groundTruthNotes": "A café counter scene with an espresso machine, menu board, cash-only sign, pastry display, and a customer ordering from a barista.",
+      "prepSeconds": 45,
+      "speakSeconds": 30,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 4,
+      "taskKind": "TOEIC_RESPOND_QUESTIONS",
+      "titleZh": "Q5 即時問答 (3s 準備 / 15s 作答)",
+      "stimulusHeader": "Q5: Remote Work & Meetings",
+      "promptText": "How often do you attend online meetings during a typical workweek?",
+      "prepSeconds": 3,
+      "speakSeconds": 15,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 5,
+      "taskKind": "TOEIC_RESPOND_QUESTIONS",
+      "titleZh": "Q6 即時問答 (3s 準備 / 15s 作答)",
+      "stimulusHeader": "Q6: Remote Work & Meetings",
+      "promptText": "What quiet spot or equipment helps you focus best when joining a video call?",
+      "prepSeconds": 3,
+      "speakSeconds": 15,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 6,
+      "taskKind": "TOEIC_RESPOND_QUESTIONS",
+      "titleZh": "Q7 即時問答 (3s 準備 / 30s 作答)",
+      "stimulusHeader": "Q7: Remote Work & Meetings",
+      "promptText": "What are the advantages of sending a written agenda before a team meeting begins?",
+      "prepSeconds": 3,
+      "speakSeconds": 30,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 7,
+      "taskKind": "TOEIC_INFO_RESPOND",
+      "titleZh": "Q8 依圖表回答 (先讀 45s -> 播題 1 次 -> 3s 準備 / 15s 作答)",
+      "stimulusHeader": "Quarterly Product Summit Agenda",
+      "promptText": "Where is the morning registration taking place, and what time does the keynote start?",
+      "sharedInfoReadSeconds": 45,
+      "sharedScheduleJson": "{\"title\":\"Pacific Tech — Quarterly Product Summit\",\"subtitle\":\"Friday, Nov 14 · Harbor Convention Center\",\"rows\":[{\"time\":\"08:30 - 09:15\",\"item\":\"Check-in & Badge Pickup (West Lobby)\",\"note\":\"Coffee provided\"},{\"time\":\"09:15 - 10:30\",\"item\":\"Keynote: Mobile AI Architecture\",\"note\":\"Hall A · Dr. Elena Chen\"},{\"time\":\"10:45 - 12:00\",\"item\":\"Workshop: Edge Security & Audio\",\"note\":\"Room 204 · Canceled (Moved to 14:00 Room 301)\"},{\"time\":\"12:00 - 13:30\",\"item\":\"Networking Lunch\",\"note\":\"Sky Terrace\"},{\"time\":\"14:00 - 15:30\",\"item\":\"Workshop: Edge Security & Audio (Rescheduled)\",\"note\":\"Room 301 · Mark Lin\"}]}",
+      "prepSeconds": 3,
+      "speakSeconds": 15,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 8,
+      "taskKind": "TOEIC_INFO_RESPOND",
+      "titleZh": "Q9 依圖表回答 (播題 1 次 -> 3s 準備 / 15s 作答)",
+      "stimulusHeader": "Quarterly Product Summit Agenda",
+      "promptText": "I heard the Edge Security workshop is still in Room 204 at 10:45. Is that right?",
+      "sharedScheduleJson": "{\"title\":\"Pacific Tech — Quarterly Product Summit\",\"subtitle\":\"Friday, Nov 14 · Harbor Convention Center\",\"rows\":[{\"time\":\"08:30 - 09:15\",\"item\":\"Check-in & Badge Pickup (West Lobby)\",\"note\":\"Coffee provided\"},{\"time\":\"09:15 - 10:30\",\"item\":\"Keynote: Mobile AI Architecture\",\"note\":\"Hall A · Dr. Elena Chen\"},{\"time\":\"10:45 - 12:00\",\"item\":\"Workshop: Edge Security & Audio\",\"note\":\"Room 204 · Canceled (Moved to 14:00 Room 301)\"},{\"time\":\"12:00 - 13:30\",\"item\":\"Networking Lunch\",\"note\":\"Sky Terrace\"},{\"time\":\"14:00 - 15:30\",\"item\":\"Workshop: Edge Security & Audio (Rescheduled)\",\"note\":\"Room 301 · Mark Lin\"}]}",
+      "prepSeconds": 3,
+      "speakSeconds": 15,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 9,
+      "taskKind": "TOEIC_INFO_RESPOND",
+      "titleZh": "Q10 依圖表回答 (題音播放 2 次 -> 3s 準備 / 30s 作答)",
+      "stimulusHeader": "Quarterly Product Summit Agenda",
+      "promptText": "Could you tell me all the sessions happening after twelve noon, including their exact times and speakers if listed?",
+      "sharedScheduleJson": "{\"title\":\"Pacific Tech — Quarterly Product Summit\",\"subtitle\":\"Friday, Nov 14 · Harbor Convention Center\",\"rows\":[{\"time\":\"08:30 - 09:15\",\"item\":\"Check-in & Badge Pickup (West Lobby)\",\"note\":\"Coffee provided\"},{\"time\":\"09:15 - 10:30\",\"item\":\"Keynote: Mobile AI Architecture\",\"note\":\"Hall A · Dr. Elena Chen\"},{\"time\":\"10:45 - 12:00\",\"item\":\"Workshop: Edge Security & Audio\",\"note\":\"Room 204 · Canceled (Moved to 14:00 Room 301)\"},{\"time\":\"12:00 - 13:30\",\"item\":\"Networking Lunch\",\"note\":\"Sky Terrace\"},{\"time\":\"14:00 - 15:30\",\"item\":\"Workshop: Edge Security & Audio (Rescheduled)\",\"note\":\"Room 301 · Mark Lin\"}]}",
+      "prepSeconds": 3,
+      "speakSeconds": 30,
+      "audioPlayCount": 2
+    },
+    {
+      "index": 10,
+      "taskKind": "TOEIC_OPINION",
+      "titleZh": "Q11 職場意見陳述 (45s 準備 / 60s 作答)",
+      "stimulusHeader": "Q11: Express an Opinion",
+      "promptText": "Some companies allow employees to work fully remotely, while others require at least three days in the office each week. Which policy do you think works better for team collaboration, and why?",
+      "prepSeconds": 45,
+      "speakSeconds": 60,
+      "audioPlayCount": 1
+    }
+  ]
+}

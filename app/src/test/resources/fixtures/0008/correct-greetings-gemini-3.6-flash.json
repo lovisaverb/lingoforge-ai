@@ -1,0 +1,27 @@
+{
+  "capturedAt": "2026-11-29",
+  "model": "gemini-3.6-flash",
+  "learnerUtterance": "Greetings, my friend. What have you prepared for me?",
+  "persona": "persona-lotr-bag-end",
+  "modelText": {
+    "roleplayReply": "Good morning, Gandalf! Do come in. I've got some hot tea ready, along with fresh scones and an apple pie fresh out of the oven! Don't tell me you're here to talk about another wild adventure, though?",
+    "completedMissions": [
+      {
+        "missionId": "m1",
+        "missionEvidenceSpan": "Greetings, my friend. What have you prepared for me?"
+      }
+    ],
+    "evaluation": {
+      "status": "NATURAL",
+      "intendedMeaningZh": "問候，我的朋友。你今天為我準備了什麼點心/茶水？",
+      "correctedText": "Greetings, my friend. What have you prepared for me?",
+      "learningPointKey": "natural_greeting_and_inquiry",
+      "issues": [],
+      "alternatives": [
+        "Hello, my friend! What do you have for tea today?",
+        "Good to see you, my friend. What kind of treats did you prepare?"
+      ],
+      "modernEquivalentForCharacter": ""
+    }
+  }
+}

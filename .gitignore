@@ -1,0 +1,28 @@
+# Gradle & Kotlin build caches
+.gradle/
+.kotlin/
+build/
+app/build/
+
+# Local SDK paths & IDE files
+local.properties
+.idea/
+*.iml
+.DS_Store
+*~
+
+# Built binaries & signing keys
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+
+# Native / Android Studio artifacts
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Keep Gradle wrapper jar
+!gradle/wrapper/gradle-wrapper.jar

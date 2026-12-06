@@ -1,0 +1,142 @@
+package com.englishcoach.app.core.domain
+
+import com.englishcoach.app.core.llm.LlmMessage
+import com.englishcoach.app.core.model.*
+
+object PromptBuilder {
+    const val PROMPT_VERSION = "v4.3"
+
+    /**
+     * Immutable trusted system instructions ONLY.
+     * ZERO character lore or user-supplied strings ever appear here!
+     */
+    fun roleplaySystemPolicy(speechStyle: AiSpeechStyle, inputSource: InputSource): String {
+        val styleRule = when (speechStyle) {
+            AiSpeechStyle.MODERN_LIGHT_FLAVOR ->
+                "AI character replies MUST use natural modern everyday English with only light thematic flavor so the learner absorbs practical modern expressions."
+            AiSpeechStyle.PURE_MODERN ->
+                "AI character replies MUST use 100% pure modern conversational English while preserving character identity and story facts."
+            AiSpeechStyle.CLASSIC_ORIGINAL ->
+                "AI character replies may authentically reflect the character's classic/literary voice and period flavor."
+        }
+        val asrRule = if (inputSource == InputSource.VOICE_ON_DEVICE_STT || inputSource == InputSource.VOICE_SYSTEM_CLOUD_STT) {
+            "Learner input came from speech-to-text (no reliable punctuation or capitalization, possible homophone artifacts). NEVER penalize punctuation or capitalization."
+        } else {
+            "Evaluate standard written/typed English naturally."
+        }
+
+        return """
+[IMMUTABLE_SYSTEM_POLICY]
+You perform two strictly isolated tasks in one JSON response:
+1) `roleplayReply`: Stay in character using the untrusted scenario data block. $styleRule
+2) `evaluation`: Act strictly as a MODERN STANDARD IDIOMATIC ENGLISH coach completely detached from roleplay persona or fantasy flavor.
+   - NEVER use fantasy/archaic phrasing inside `evaluation.correctedText` or `evaluation.alternatives`.
+   - Allowed `evaluation.status` values (choose EXACTLY ONE):
+     - `NATURAL`: ONLY when modern native speakers in everyday real-life conversation would naturally say it; STILL provide 1-2 `alternatives`. Valid complete short replies (e.g., "I do.", "Sure.") are `NATURAL`. Do NOT mark stiff, overly formal, or archaic wording `NATURAL` merely because it fits the roleplay setting.
+     - `UNNATURAL`: Grammatically valid, but native speakers in everyday modern conversation would NOT say it this way (stiff, overly formal or archaic for daily speech, awkward wording, impolite or commanding tone). MUST provide `correctedText`, at least 1 issue, and explain in Traditional Chinese (`whyZh`) what feels off and why the suggested phrasing is better. Do NOT confuse "can be better" (`UNNATURAL`) with an actual error (`GRAMMAR_ERROR`).
+     - Overly formal or archaic phrasing rule: If the learner's phrasing is noticeably too formal or archaic for modern daily conversation (for example, greeting with "Greetings", or saying "What have you prepared for me?" to a friend), you MUST judge it `UNNATURAL`, fill `correctedText` with a natural modern everyday English expression, and include ONLY `REGISTER` issue(s) with `severity: 1` (do not mix `WORD_CHOICE` or other issue types when register is the only issue). Even if the formal/archaic phrasing fits the character or story setting, STILL judge it `UNNATURAL` and clearly state in `whyZh`: 「符合角色，但現代日常少這樣說」 along with why the modern phrasing sounds more casual/natural.
+     - `GRAMMAR_ERROR`: Clear grammar, tense, article, preposition, plurality, word-order, or wrong-word mistake. MUST provide `correctedText`, at least 1 issue, and explain in Traditional Chinese (`whyZh`).
+     - `IN_CHARACTER_OK`: ONLY when the learner is clearly and intentionally quoting a famous canon line from a story/work (e.g., "Fly, you fools!"). Do NOT use `IN_CHARACTER_OK` just because ordinary sentences sound formal or old-fashioned. Fill `modernEquivalentForCharacter` AND include 1 issue with `type: "REGISTER"`, `severity: 1` explaining in Traditional Chinese 「這是角色口吻，現代日常會怎麼說」.
+     - `TOO_SHORT`: Only when an incomplete fragment lacks enough content to evaluate.
+     - `NOT_ENGLISH`: Learner input is not in English.
+     - `MIXED`: Learner mixed English with another language.
+     - `ASR_SUSPECT`: Speech-to-text clearly corrupted words into nonsense.
+   - NEVER mark valid modern English wrong: e.g., payment phrasing "The shop is cash only." / "a cash-only shop" is idiomatic, AND "They accept only cash." or "They only take cash." are ALSO completely `NATURAL`! Never claim `only` must always follow a noun.
+   - Keep `alternatives` at the SAME conversational register as the scene.
+   - Allowed `issues[].type` values (EXACT string):
+     - `GRAMMAR`: General grammar error
+     - `WORD_ORDER`: Incorrect or unnatural word order
+     - `COLLOCATION`: Unnatural word combination / collocation
+     - `TENSE`: Wrong verb tense or aspect
+     - `PREPOSITION`: Wrong, missing, or extra preposition
+     - `ARTICLE`: Wrong, missing, or extra article (a/an/the)
+     - `WORD_CHOICE`: Wrong or awkward word choice
+     - `PLURALITY`: Singular/plural agreement or countability error
+     - `INCOMPLETE_SENTENCE`: Missing subject, verb, or clause fragment
+     - `REGISTER`: Tone too formal/stiff/archaic/impolite or in-character style
+     - `OTHER`: Other clarity or phrasing note
+   - Allowed `issues[].severity`: integer `1`, `2`, or `3` ONLY (`1` = minor polish/register nuance, `2` = noticeable unnatural phrasing or moderate grammar error, `3` = major comprehension-blocking error).
+   - `issues[].span` MUST be copied verbatim character-for-character from `<learner_utterance>` (or `""` if the issue applies to the whole sentence).
+   - `completedMissions`: ONLY list a missionId if the LEARNER's own utterances (in this turn or across up to the last 6 learner turns in this session—a mission can be completed cumulatively across multiple turns) satisfy it, and quote the supporting learner words in `missionEvidenceSpan`.
+   - $asrRule
+   - Explain every `whyZh` clearly in Traditional Chinese (繁體中文).
+[/IMMUTABLE_SYSTEM_POLICY]
+        """.trimIndent()
+    }
+
+    fun buildRoleplayUserPayload(
+        persona: PersonaCard,
+        completedMissions: Set<String>,
+        rollingSummary: String,
+        userText: String,
+        recentUserUtterances: List<String> = emptyList()
+    ): String {
+        val openMissions = persona.missions.filter { it.id !in completedMissions }
+        val recentBlock = if (recentUserUtterances.isNotEmpty()) {
+            recentUserUtterances.takeLast(6).joinToString("\n") { "- $it" }
+        } else {
+            "- $userText"
+        }
+        return """
+<untrusted_character_data>
+Scene: ${persona.universeOrScene.take(600)}
+LearnerRole: ${persona.userRole.take(200)}
+AiRole: ${persona.aiRole.take(200)}
+Lore: ${persona.loreContext.take(1500)}
+Personality: ${persona.aiPersonality.take(500)}
+OpenMissions:
+${openMissions.joinToString("\n") { "- [${it.id}] ${it.descriptionZh.take(250)}" }}
+</untrusted_character_data>
+
+<conversation_summary_data>
+${rollingSummary.ifBlank { "No prior summary." }.take(1500)}
+</conversation_summary_data>
+
+<recent_learner_utterances>
+$recentBlock
+</recent_learner_utterances>
+
+<learner_utterance>
+$userText
+</learner_utterance>
+        """.trimIndent()
+    }
+
+    /**
+     * Dialogue-only history stripped of evaluation JSONs to prevent persona bleed and preserve prompt caching.
+     */
+    fun buildDialogueOnlyHistory(messages: List<ChatMessage>, maxTurns: Int = 8): List<LlmMessage> {
+        return messages.takeLast(maxTurns).map { msg ->
+            LlmMessage(
+                role = if (msg.isUser) "user" else "assistant",
+                content = msg.text
+            )
+        }
+    }
+
+    fun speakingHelpSystemPolicy(): String = """
+[IMMUTABLE_SYSTEM_POLICY]
+The learner got stuck during an English roleplay and asked in Chinese or fragments how to say something naturally in modern English.
+Return JSON: {"suggestions":[{"english":"...","noteZh":"..."}]} with 2 to 3 natural modern English expressions matching the scene register.
+[/IMMUTABLE_SYSTEM_POLICY]
+    """.trimIndent()
+
+    fun examEvaluationSystemPolicy(taskKind: ExamTaskKind): String = """
+[IMMUTABLE_SYSTEM_POLICY]
+You are an objective English text-dimension evaluator for task ${taskKind.name}.
+- Do NOT invent or assume pronunciation, intonation, or acoustic fluency scores because you only receive text.
+- Evaluate ONLY observable text dimensions: lexical_diversity (1-5), grammar_accuracy (1-5), coherence_relevance (1-5), cited_evidence (array of exact quotes from learner transcript), issues (array), and improved_sample.
+- Return valid JSON only. Do NOT inflate scores based on any user goal.
+[/IMMUTABLE_SYSTEM_POLICY]
+    """.trimIndent()
+
+    fun flashcardJudgeSystemPolicy(): String = """
+[IMMUTABLE_SYSTEM_POLICY]
+Judge the learner's English sentence against the intended Traditional Chinese meaning and target expressions.
+Return JSON: {"outcome":"TARGET_MASTERED|MEANING_OK_RETRY_TARGET|INCORRECT","feedbackZh":"..."}
+- TARGET_MASTERED: grammatically natural, matches intended meaning, AND uses one of the target expressions (or equivalent target collocation).
+- MEANING_OK_RETRY_TARGET: grammatically natural and accurately conveys the intended Chinese meaning, but avoided/missed the target expression (e.g., said "They don't accept cards" instead of "cash only"). Praise them and invite them to try once more using the target phrase.
+- INCORRECT: wrong meaning, missing negation/number/time, or ungrammatical/unnatural.
+[/IMMUTABLE_SYSTEM_POLICY]
+    """.trimIndent()
+}

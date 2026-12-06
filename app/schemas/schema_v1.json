@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "engine": "androidx.sqlite:sqlite-framework:2.5.0",
+  "foreignKeys": true,
+  "wal": true,
+  "tables": [
+    "app_meta",
+    "personas",
+    "chat_sessions",
+    "chat_messages",
+    "exam_sessions",
+    "exam_turns",
+    "pending_jobs",
+    "mistake_cards",
+    "mistake_review_events",
+    "api_usage_ledger",
+    "learning_commits"
+  ]
+}

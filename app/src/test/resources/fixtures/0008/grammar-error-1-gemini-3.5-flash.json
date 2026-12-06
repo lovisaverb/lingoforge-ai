@@ -1,0 +1,35 @@
+{
+  "capturedAt": "2026-11-29",
+  "model": "gemini-3.5-flash",
+  "learnerUtterance": "Greetings, my friend. What you have prepare for me?",
+  "persona": "persona-lotr-bag-end",
+  "modelText": {
+    "roleplayReply": "Good morning, Gandalf! Come on in. I've got some freshly baked scones and a nice warm apple pie ready, along with a fresh pot of tea. No dwarves this time, I hope!",
+    "completedMissions": [
+      {
+        "missionId": "m1",
+        "missionEvidenceSpan": "Greetings, my friend. What you have prepare for me?"
+      }
+    ],
+    "evaluation": {
+      "status": "NEEDS_CORRECTION",
+      "intendedMeaningZh": "問候，我的朋友。你為我準備了什麼？",
+      "correctedText": "Greetings, my friend. What have you prepared for me?",
+      "learningPointKey": "question_word_order_and_tense",
+      "issues": [
+        {
+          "span": "What you have prepare",
+          "type": "GRAMMAR",
+          "severity": 2,
+          "fix": "What have you prepared",
+          "whyZh": "疑問句需將助動詞 (have) 置於主詞 (you) 之前，且現在完成時態的動詞需使用過去分詞 (prepared)。"
+        }
+      ],
+      "alternatives": [
+        "Greetings, my friend! What have you got for me today?",
+        "Hello, my friend. What kind of snacks or tea did you prepare today?"
+      ],
+      "modernEquivalentForCharacter": ""
+    }
+  }
+}

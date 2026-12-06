@@ -1,0 +1,125 @@
+{
+  "examType": "TOEFL_2026",
+  "configVersion": "toefl_2026_v1.0",
+  "totalMinutes": 8,
+  "targetLevels": ["Band 3.5", "Band 4.5", "Band 5.5", "Band 6.0"],
+  "items": [
+    {
+      "index": 0,
+      "taskKind": "TOEFL_LISTEN_REPEAT",
+      "titleZh": "Listen & Repeat (1/7)",
+      "stimulusHeader": "Campus Orientation Tour — Campus Map",
+      "promptText": "Welcome to the university science library.",
+      "referenceText": "Welcome to the university science library.",
+      "prepSeconds": 0,
+      "speakSeconds": 8,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 1,
+      "taskKind": "TOEFL_LISTEN_REPEAT",
+      "titleZh": "Listen & Repeat (2/7)",
+      "stimulusHeader": "Campus Orientation Tour — Campus Map",
+      "promptText": "The student help desk is right across from the main café.",
+      "referenceText": "The student help desk is right across from the main café.",
+      "prepSeconds": 0,
+      "speakSeconds": 9,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 2,
+      "taskKind": "TOEFL_LISTEN_REPEAT",
+      "titleZh": "Listen & Repeat (3/7)",
+      "stimulusHeader": "Campus Orientation Tour — Campus Map",
+      "promptText": "You can reserve group study rooms online with your student ID.",
+      "referenceText": "You can reserve group study rooms online with your student ID.",
+      "prepSeconds": 0,
+      "speakSeconds": 9,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 3,
+      "taskKind": "TOEFL_LISTEN_REPEAT",
+      "titleZh": "Listen & Repeat (4/7)",
+      "stimulusHeader": "Campus Orientation Tour — Campus Map",
+      "promptText": "Quiet reading zones are located on the third and fourth floors.",
+      "referenceText": "Quiet reading zones are located on the third and fourth floors.",
+      "prepSeconds": 0,
+      "speakSeconds": 10,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 4,
+      "taskKind": "TOEFL_LISTEN_REPEAT",
+      "titleZh": "Listen & Repeat (5/7)",
+      "stimulusHeader": "Campus Orientation Tour — Campus Map",
+      "promptText": "Laptop chargers and calculators may be borrowed for up to four hours.",
+      "referenceText": "Laptop chargers and calculators may be borrowed for up to four hours.",
+      "prepSeconds": 0,
+      "speakSeconds": 11,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 5,
+      "taskKind": "TOEFL_LISTEN_REPEAT",
+      "titleZh": "Listen & Repeat (6/7)",
+      "stimulusHeader": "Campus Orientation Tour — Campus Map",
+      "promptText": "During final exam week, the building stays open until two in the morning.",
+      "referenceText": "During final exam week, the building stays open until two in the morning.",
+      "prepSeconds": 0,
+      "speakSeconds": 11,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 6,
+      "taskKind": "TOEFL_LISTEN_REPEAT",
+      "titleZh": "Listen & Repeat (7/7)",
+      "stimulusHeader": "Campus Orientation Tour — Campus Map",
+      "promptText": "If you need research database support, please schedule a brief workshop at the front counter.",
+      "referenceText": "If you need research database support, please schedule a brief workshop at the front counter.",
+      "prepSeconds": 0,
+      "speakSeconds": 12,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 7,
+      "taskKind": "TOEFL_INTERVIEW",
+      "titleZh": "Take an Interview (1/4)",
+      "stimulusHeader": "Campus & Remote Learning Experience",
+      "promptText": "First, could you tell me whether you prefer studying in a busy café or a quiet library, and why?",
+      "prepSeconds": 0,
+      "speakSeconds": 45,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 8,
+      "taskKind": "TOEFL_INTERVIEW",
+      "titleZh": "Take an Interview (2/4)",
+      "stimulusHeader": "Campus & Remote Learning Experience",
+      "promptText": "How do you usually organize your schedule when several assignments are due in the same week?",
+      "prepSeconds": 0,
+      "speakSeconds": 45,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 9,
+      "taskKind": "TOEFL_INTERVIEW",
+      "titleZh": "Take an Interview (3/4)",
+      "stimulusHeader": "Campus & Remote Learning Experience",
+      "promptText": "Compare taking an online course from home with attending an in-person seminar on campus.",
+      "prepSeconds": 0,
+      "speakSeconds": 45,
+      "audioPlayCount": 1
+    },
+    {
+      "index": 10,
+      "taskKind": "TOEFL_INTERVIEW",
+      "titleZh": "Take an Interview (4/4)",
+      "stimulusHeader": "Campus & Remote Learning Experience",
+      "promptText": "Do you think universities should require every student to join a hands-on internship before graduating? Explain your view.",
+      "prepSeconds": 0,
+      "speakSeconds": 45,
+      "audioPlayCount": 1
+    }
+  ]
+}
