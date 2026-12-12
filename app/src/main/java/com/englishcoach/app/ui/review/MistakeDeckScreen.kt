@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -22,6 +23,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.englishcoach.app.core.model.FlashcardOutcome
 import com.englishcoach.app.ui.components.ExpandableOverlayInputBar
 import com.englishcoach.app.ui.components.LabeledExposedDropdown
+import com.englishcoach.app.ui.components.clearFocusOnTapOutside
 import com.englishcoach.app.ui.theme.*
 import java.time.Instant
 import java.time.ZoneId
@@ -44,6 +46,7 @@ fun MistakeDeckRoute(
     val scrollState = rememberScrollState()
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val focusManager = LocalFocusManager.current
     var collapsedInputHeight by remember { mutableStateOf(80.dp) }
     var liveInputHeight by remember { mutableStateOf(80.dp) }
 
@@ -110,6 +113,7 @@ fun MistakeDeckRoute(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clearFocusOnTapOutside(focusManager)
                     .verticalScroll(scrollState)
                     .padding(
                         start = 16.dp,
@@ -288,7 +292,28 @@ fun MistakeDeckRoute(
                                             fontWeight = FontWeight.SemiBold,
                                             color = OnBlackBodyText
                                         )
-                                        Text(card.explanationZh, style = MaterialTheme.typography.bodySmall, color = OnBlackBodyText)
+                                        val hasEvidence = card.originalMistakeEvidence.isNotBlank()
+                                        val hasExplanation = card.explanationZh.isNotBlank()
+                                        if (hasEvidence || hasExplanation) {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                                                color = OnBlackBodyText.copy(alpha = 0.25f)
+                                            )
+                                            if (hasEvidence) {
+                                                Text(
+                                                    "上次說法：${card.originalMistakeEvidence}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = OnBlackBodyText
+                                                )
+                                            }
+                                            if (hasExplanation) {
+                                                Text(
+                                                    "上次的解說：${card.explanationZh}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = OnBlackBodyText
+                                                )
+                                            }
+                                        }
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)

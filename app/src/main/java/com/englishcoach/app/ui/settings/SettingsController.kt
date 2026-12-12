@@ -10,13 +10,158 @@ import com.englishcoach.app.core.llm.PracticeModelProber
 import com.englishcoach.app.core.llm.displayLabel
 import com.englishcoach.app.core.llm.validateSingleApiKeyInput
 import com.englishcoach.app.core.model.*
+import com.englishcoach.app.core.security.AppPreferencesStore
 import com.englishcoach.app.core.security.AppPreferencesState
 import com.englishcoach.app.core.security.CredentialSlotState
+import com.englishcoach.app.core.security.CredentialVault
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentLinkedQueue
+
+data class PendingKeyChangeBanner(
+    val token: String = newUuid(),
+    val provider: ProviderId,
+    val snackbarMessage: String
+)
+
+class SettingsKeyManager(
+    private val vault: CredentialVault,
+    private val preferences: AppPreferencesStore,
+    private val scope: CoroutineScope
+) {
+    private data class PendingKeySecret(
+        val token: String,
+        val provider: ProviderId,
+        val previousKey: String
+    )
+
+    private val mutex = Mutex()
+    private val pendingJobs = ConcurrentLinkedQueue<Job>()
+
+    @Volatile
+    private var pendingUndo: PendingKeySecret? = null
+
+    @Volatile
+    private var undoEpoch: Long = 0L
+
+    private val _keySaveMessage = MutableStateFlow<String?>(null)
+    val keySaveMessage: StateFlow<String?> = _keySaveMessage.asStateFlow()
+
+    private val _pendingKeyChange = MutableStateFlow<PendingKeyChangeBanner?>(null)
+    val pendingKeyChange: StateFlow<PendingKeyChangeBanner?> = _pendingKeyChange.asStateFlow()
+
+    private fun consentCategoryFor(provider: ProviderId): DataCategory = when (provider) {
+        ProviderId.FISH_AUDIO, ProviderId.ELEVENLABS -> DataCategory.CLOUD_TTS
+        else -> DataCategory.CHAT_TEXT
+    }
+
+    fun clearKeySaveMessage() {
+        _keySaveMessage.value = null
+    }
+
+    private fun trackLaunch(block: suspend () -> Unit) {
+        val job = scope.launch { block() }
+        pendingJobs.add(job)
+        job.invokeOnCompletion { pendingJobs.remove(job) }
+    }
+
+    internal suspend fun awaitPendingOperations() {
+        while (true) {
+            val job = pendingJobs.peek() ?: break
+            job.join()
+        }
+    }
+
+    fun saveApiKey(provider: ProviderId, rawKey: String): Boolean {
+        if (rawKey.trim().isEmpty()) {
+            _keySaveMessage.value = "❌ 請先輸入金鑰"
+            return false
+        }
+        val check = validateSingleApiKeyInput(rawKey)
+        if (check.isFailure) {
+            _keySaveMessage.value = "❌ ${check.exceptionOrNull()?.message ?: "金鑰格式不正確"}"
+            return false
+        }
+        val cleaned = check.getOrThrow()
+        _keySaveMessage.value = null
+        val targetEpoch = ++undoEpoch
+        pendingUndo = null
+        _pendingKeyChange.value = null
+        trackLaunch {
+            mutex.withLock {
+                val previousSlot = vault.getSlotState(provider)
+                vault.saveKey(provider, cleaned)
+                preferences.setDataCategoryConsent(provider, consentCategoryFor(provider), true)
+                if (previousSlot is CredentialSlotState.Valid && undoEpoch == targetEpoch) {
+                    val token = newUuid()
+                    pendingUndo = PendingKeySecret(token, provider, previousSlot.apiKey)
+                    _pendingKeyChange.value = PendingKeyChangeBanner(
+                        token = token,
+                        provider = provider,
+                        snackbarMessage = "已換成新的 ${provider.displayLabel()} 金鑰"
+                    )
+                }
+            }
+        }
+        return true
+    }
+
+    fun deleteApiKey(provider: ProviderId) {
+        val targetEpoch = ++undoEpoch
+        pendingUndo = null
+        _pendingKeyChange.value = null
+        trackLaunch {
+            mutex.withLock {
+                val previousSlot = vault.getSlotState(provider)
+                vault.clearKey(provider)
+                val msg = "已刪除 ${provider.displayLabel()} 金鑰"
+                _keySaveMessage.value = msg
+                if (previousSlot is CredentialSlotState.Valid && undoEpoch == targetEpoch) {
+                    val token = newUuid()
+                    pendingUndo = PendingKeySecret(token, provider, previousSlot.apiKey)
+                    _pendingKeyChange.value = PendingKeyChangeBanner(
+                        token = token,
+                        provider = provider,
+                        snackbarMessage = msg
+                    )
+                }
+            }
+        }
+    }
+
+    fun undoKeyChange(token: String? = null) {
+        trackLaunch {
+            mutex.withLock {
+                val secret = pendingUndo ?: return@withLock
+                if (token != null && secret.token != token) return@withLock
+                pendingUndo = null
+                _pendingKeyChange.value = null
+                _keySaveMessage.value = null
+                vault.saveKey(secret.provider, secret.previousKey)
+                preferences.setDataCategoryConsent(secret.provider, consentCategoryFor(secret.provider), true)
+            }
+        }
+    }
+
+    fun clearPendingKeyChange(token: String? = null) {
+        val current = pendingUndo
+        if (token == null) {
+            undoEpoch++
+            pendingUndo = null
+            _pendingKeyChange.value = null
+        } else if (current?.token == token) {
+            pendingUndo = null
+            _pendingKeyChange.value = null
+        }
+    }
+}
 
 data class SettingsUiState(
     val prefs: AppPreferencesState = AppPreferencesState(),
@@ -37,15 +182,31 @@ data class SettingsUiState(
     val isProbing: Boolean = false,
     val pendingImportJson: String? = null,
     val pendingImportPreview: BackupPreview? = null,
-    val backupStatusMessage: String? = null
+    val backupStatusMessage: String? = null,
+    val pendingKeyChange: PendingKeyChangeBanner? = null
 )
 
 class SettingsController(private val container: AppContainer) {
+    private val keyManager = SettingsKeyManager(
+        vault = container.vault,
+        preferences = container.preferences,
+        scope = container.appScope
+    )
     private val _ui = MutableStateFlow(SettingsUiState(hardwareBackedDisplay = container.vault.isHardwareBackedDisplayOnly))
     val ui: StateFlow<SettingsUiState> = _ui.asStateFlow()
     private var tabInitialized = false
 
     init {
+        container.appScope.launch {
+            keyManager.keySaveMessage.collect { msg ->
+                _ui.update { it.copy(keySaveMessage = msg) }
+            }
+        }
+        container.appScope.launch {
+            keyManager.pendingKeyChange.collect { change ->
+                _ui.update { it.copy(pendingKeyChange = change) }
+            }
+        }
         container.appScope.launch {
             container.preferences.stateFlow.collect { prefs ->
                 _ui.update { cur ->
@@ -75,6 +236,7 @@ class SettingsController(private val container: AppContainer) {
 
     fun selectProviderTab(provider: ProviderId) {
         tabInitialized = true
+        keyManager.clearKeySaveMessage()
         _ui.update { cur ->
             cur.copy(
                 selectedProviderTab = provider,
@@ -121,26 +283,27 @@ class SettingsController(private val container: AppContainer) {
     }
 
     fun saveApiKey(provider: ProviderId, rawKey: String): Boolean {
-        val check = validateSingleApiKeyInput(rawKey)
-        if (check.isFailure) {
-            _ui.update {
-                it.copy(keySaveMessage = "❌ ${check.exceptionOrNull()?.message ?: "金鑰格式不正確"}")
-            }
-            return false
+        val ok = keyManager.saveApiKey(provider, rawKey)
+        _ui.update {
+            it.copy(
+                keySaveMessage = keyManager.keySaveMessage.value,
+                pendingKeyChange = keyManager.pendingKeyChange.value
+            )
         }
-        val cleaned = check.getOrThrow()
-        _ui.update { it.copy(keySaveMessage = null) }
-        container.appScope.launch {
-            container.vault.saveKey(provider, cleaned)
-            if (cleaned.isNotBlank()) {
-                val cat = when (provider) {
-                    ProviderId.FISH_AUDIO, ProviderId.ELEVENLABS -> DataCategory.CLOUD_TTS
-                    else -> DataCategory.CHAT_TEXT
-                }
-                container.preferences.setDataCategoryConsent(provider, cat, true)
-            }
-        }
-        return true
+        return ok
+    }
+
+    fun deleteApiKey(provider: ProviderId) {
+        keyManager.deleteApiKey(provider)
+    }
+
+    fun undoKeyChange(token: String? = null) {
+        keyManager.undoKeyChange(token)
+    }
+
+    fun clearPendingKeyChange(token: String? = null) {
+        keyManager.clearPendingKeyChange(token)
+        _ui.update { it.copy(pendingKeyChange = keyManager.pendingKeyChange.value) }
     }
 
     fun setActiveLlm(provider: ProviderId, model: String) {

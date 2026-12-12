@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -16,6 +17,7 @@ import com.englishcoach.app.core.data.BackupRestoreMode
 import com.englishcoach.app.core.llm.CHAT_LLM_PROVIDERS
 import com.englishcoach.app.core.llm.GEMINI_HYDROGEN_MODEL
 import com.englishcoach.app.core.llm.displayLabel
+import com.englishcoach.app.core.llm.validateSingleApiKeyInput
 import com.englishcoach.app.core.model.*
 import com.englishcoach.app.core.security.CredentialSlotState
 
@@ -41,6 +43,76 @@ fun SettingsRoute(
     var customUrlDraft by remember(state.prefs.customOpenAiBaseUrl) { mutableStateOf(state.prefs.customOpenAiBaseUrl) }
     var providerDropdownExpanded by remember { mutableStateOf(false) }
     var modelDropdownExpanded by remember(selectedProviderTab, state.availableModels) { mutableStateOf(false) }
+    var showReplaceKeyDialog by remember(selectedProviderTab) { mutableStateOf(false) }
+    var showDeleteKeyDialog by remember(selectedProviderTab) { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            controller.clearPendingKeyChange()
+        }
+    }
+
+    val pendingKeyChange = state.pendingKeyChange
+    LaunchedEffect(pendingKeyChange?.token) {
+        val change = pendingKeyChange ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = change.snackbarMessage,
+            actionLabel = "復原",
+            duration = SnackbarDuration.Long
+        )
+        when (result) {
+            SnackbarResult.ActionPerformed -> controller.undoKeyChange(change.token)
+            SnackbarResult.Dismissed -> controller.clearPendingKeyChange(change.token)
+        }
+    }
+
+    val currentSlot = state.vaultStates[selectedProviderTab]
+    if (showReplaceKeyDialog) {
+        val replaceBody = if (currentSlot is CredentialSlotState.Valid) {
+            "目前已儲存尾碼 …${currentSlot.apiKey.takeLast(4)} 的金鑰，要換成尾碼 …${keyDraft.trim().takeLast(4)} 的新金鑰嗎？"
+        } else {
+            "目前已有一把需要重設的金鑰，要換成新的嗎？"
+        }
+        AlertDialog(
+            onDismissRequest = { showReplaceKeyDialog = false },
+            title = { Text("取代 ${selectedProviderTab.displayLabel()} 的金鑰？") },
+            text = { Text(replaceBody) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReplaceKeyDialog = false
+                        if (controller.saveApiKey(selectedProviderTab, keyDraft)) {
+                            keyDraft = ""
+                        }
+                    }
+                ) { Text("取代") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReplaceKeyDialog = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showDeleteKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteKeyDialog = false },
+            title = { Text("刪除 ${selectedProviderTab.displayLabel()} 的金鑰？") },
+            text = { Text("刪除後要重新貼上才能使用。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteKeyDialog = false
+                        controller.deleteApiKey(selectedProviderTab)
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) { Text("刪除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteKeyDialog = false }) { Text("取消") }
+            }
+        )
+    }
 
     val preview = state.pendingImportPreview
     if (preview != null) {
@@ -80,7 +152,8 @@ fun SettingsRoute(
     Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-        topBar = { TopAppBar(title = { Text("設定、金鑰庫與費用帳本", fontWeight = FontWeight.Bold) }) }
+        topBar = { TopAppBar(title = { Text("設定、金鑰庫與費用帳本", fontWeight = FontWeight.Bold) }) },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -230,21 +303,40 @@ fun SettingsRoute(
                             label = { Text("輸入 ${selectedProviderTab.displayLabel()} API Key") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_key_input")
                         )
                         Button(
                             onClick = {
-                                if (controller.saveApiKey(selectedProviderTab, keyDraft)) {
+                                if (keyDraft.trim().isEmpty() || validateSingleApiKeyInput(keyDraft).isFailure) {
+                                    controller.saveApiKey(selectedProviderTab, keyDraft)
+                                } else if (slot is CredentialSlotState.Valid || slot is CredentialSlotState.NeedsReentry) {
+                                    showReplaceKeyDialog = true
+                                } else if (controller.saveApiKey(selectedProviderTab, keyDraft)) {
                                     keyDraft = ""
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("加密儲存") }
+                        if (slot is CredentialSlotState.Valid || slot is CredentialSlotState.NeedsReentry) {
+                            TextButton(
+                                onClick = { showDeleteKeyDialog = true },
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("刪除這把金鑰")
+                            }
+                        }
                         if (!state.keySaveMessage.isNullOrBlank()) {
                             Text(
                                 state.keySaveMessage!!,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
+                                color = if (state.keySaveMessage!!.startsWith("❌")) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
 

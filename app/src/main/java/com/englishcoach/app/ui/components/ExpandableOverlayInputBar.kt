@@ -1,12 +1,16 @@
 package com.englishcoach.app.ui.components
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,13 +24,17 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -36,6 +44,31 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.TextUnit
+
+/**
+ * 在不攔截子元件點擊與捲動的情況下，於手指放開（且未滑動超過 touchSlop）時清除焦點。
+ */
+fun Modifier.clearFocusOnTapOutside(focusManager: FocusManager): Modifier =
+    pointerInput(focusManager) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val downPos = down.position
+            var movedTooFar = false
+            while (true) {
+                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    if (!movedTooFar) {
+                        focusManager.clearFocus()
+                    }
+                    break
+                }
+                if ((change.position - downPos).getDistance() > viewConfiguration.touchSlop) {
+                    movedTooFar = true
+                }
+            }
+        }
+    }
 
 /**
  * 浮動展開式底部輸入列（文字框高度優先）：
@@ -68,6 +101,20 @@ fun ExpandableOverlayInputBar(
     val keyboardController = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
     var isFocused by remember { mutableStateOf(false) }
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    var wasImeVisibleWhileFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isFocused, imeVisible) {
+        if (!isFocused) {
+            wasImeVisibleWhileFocused = false
+        } else if (imeVisible) {
+            wasImeVisibleWhileFocused = true
+        } else if (wasImeVisibleWhileFocused) {
+            wasImeVisibleWhileFocused = false
+            focusManager.clearFocus()
+        }
+    }
+
     val expanded = isFocused && text.isNotEmpty()
 
     val bodyLineHeightDp = MaterialTheme.typography.bodyLarge.lineHeight.let { lh ->
@@ -86,6 +133,11 @@ fun ExpandableOverlayInputBar(
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
         modifier = modifier
             .fillMaxWidth()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                }
+            }
             .onSizeChanged { size ->
                 val heightDp = with(density) { size.height.toDp() }
                 onLiveHeightChanged(heightDp)

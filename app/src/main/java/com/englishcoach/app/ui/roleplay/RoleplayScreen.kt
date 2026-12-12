@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
@@ -48,6 +49,7 @@ import com.englishcoach.app.ui.components.CrossProviderSwitchDialog
 import com.englishcoach.app.ui.components.ExpandableOverlayInputBar
 import com.englishcoach.app.ui.components.LabeledExposedDropdown
 import com.englishcoach.app.ui.components.WordDiffText
+import com.englishcoach.app.ui.components.clearFocusOnTapOutside
 import com.englishcoach.app.ui.theme.*
 
 internal val TitleVisualOverflowKey = SemanticsPropertyKey<Boolean>("TitleVisualOverflow")
@@ -351,6 +353,7 @@ private fun RoleplayChatView(
     val session = state.activeSession ?: return
     val listState = rememberLazyListState()
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
     var wasNearBottom by remember(session.uuid) { mutableStateOf(true) }
     var collapsedInputHeight by remember { mutableStateOf(96.dp) }
     var isInputFocused by remember { mutableStateOf(false) }
@@ -474,7 +477,11 @@ private fun RoleplayChatView(
                 .padding(padding)
                 .imePadding()
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clearFocusOnTapOutside(focusManager)
+            ) {
                 val doneCount = persona.missions.count { it.id in session.completedMissionIds }
                 Surface(
                     tonalElevation = 1.dp,
