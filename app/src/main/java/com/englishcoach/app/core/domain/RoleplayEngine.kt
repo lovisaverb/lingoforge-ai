@@ -440,18 +440,24 @@ class RoleplayEngine(
         }
         val sys = """
 [IMMUTABLE_SYSTEM_POLICY]
-Generate an immersive English speaking roleplay card in JSON:
+Generate an immersive English speaking roleplay card in JSON.
+Roles: the human learner plays LearnerRole and speaks English to practice. The AI plays AiRole and replies in character. Never swap them.
 {
   "title": "Short Traditional Chinese title",
   "universeOrScene": "Scene setting description in Traditional Chinese",
   "loreContext": "Detailed character memory, relationships, and world background in Traditional Chinese (max 900 chars)",
-  "aiPersonality": "AI speaking style and personality in Traditional Chinese",
-  "openingLine": "Natural English opening line spoken by aiRole matching style ${speechStyle.name}",
+  "aiPersonality": "Personality and speaking style of AiRole (the AI's character) in Traditional Chinese",
+  "openingLine": "Natural English opening line spoken BY AiRole TO LearnerRole, matching style ${speechStyle.name}",
   "missions": [{"id":"m1","descriptionZh":"..."},{"id":"m2","descriptionZh":"..."},{"id":"m3","descriptionZh":"..."}],
   "nativeAccentTag": "en-US or en-GB or en-AU",
-  "voiceGender": "MALE or FEMALE or NEUTRAL",
-  "voiceAge": "CHILD or YOUNG or ADULT or ELDER"
+  "voiceGender": "MALE or FEMALE or NEUTRAL (of AiRole)",
+  "voiceAge": "CHILD or YOUNG or ADULT or ELDER (of AiRole)"
 }
+Missions rules:
+- Exactly 3 missions, each a speaking goal for the LEARNER, written in Traditional Chinese from LearnerRole's point of view (what the learner should say or achieve in English when talking to AiRole).
+- Never write a mission about what AiRole does, and never ask the learner to act as AiRole.
+- Each mission must be checkable from the learner's own English words (e.g. ask about X, explain Y, persuade AiRole to Z).
+- Never ask the learner to speak Chinese or any language other than English.
 [/IMMUTABLE_SYSTEM_POLICY]
         """.trimIndent()
         val req = LlmRequest(
