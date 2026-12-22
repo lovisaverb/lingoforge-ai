@@ -5,6 +5,7 @@ import com.englishcoach.app.core.domain.PromptBuilder
 import com.englishcoach.app.core.llm.FakeLlmProvider
 import com.englishcoach.app.core.llm.LlmRequestExecutor
 import com.englishcoach.app.core.model.*
+import com.englishcoach.app.feature.exam.ExamTurnProcessOutcome
 import com.englishcoach.app.feature.exam.ExamTurnProcessor
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -106,7 +107,7 @@ class Gate1RecordingAndGenerationTest {
         val outcome = processor.processTurn(
             turn.attemptId, "transcribe:${turn.attemptId}", fakeLlm, "m", "k", fakeLlm, "m", "k"
         )
-        assertEquals(WorkerCommitOutcome.COMMITTED, outcome)
+        assertEquals(ExamTurnProcessOutcome.COMPLETED, outcome)
         assertEquals(ExamTurnFlowState.EVALUATED, store.getExamTurn(turn.attemptId)!!.flowState)
     }
 
@@ -223,9 +224,9 @@ class Gate1RecordingAndGenerationTest {
         val outcomeA = processor.processTurn(turnA.attemptId, "transcribe:${turnA.attemptId}", fakeLlm, "m", "k", fakeLlm, "m", "k")
         val outcomeB = processor.processTurn(turnB.attemptId, "transcribe:${turnB.attemptId}", fakeLlm, "m", "k", fakeLlm, "m", "k")
 
-        assertEquals(WorkerCommitOutcome.DISCARDED_STALE, outcomeA)
+        assertEquals(ExamTurnProcessOutcome.DISCARDED_STALE, outcomeA)
         assertNull(store.getExamTurn(turnA.attemptId))
-        assertEquals(WorkerCommitOutcome.COMMITTED, outcomeB)
+        assertEquals(ExamTurnProcessOutcome.COMPLETED, outcomeB)
         assertEquals(ExamTurnFlowState.EVALUATED, store.getExamTurn(turnB.attemptId)!!.flowState)
         assertEquals(0, scheduler.cancelAllCount) // global tag NOT canceled!
     }

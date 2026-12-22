@@ -331,6 +331,20 @@ class SettingsController(private val container: AppContainer) {
         container.appScope.launch { container.preferences.setDataCategoryConsent(provider, category, granted) }
     }
 
+    fun setExamAudioConsent(granted: Boolean) {
+        container.appScope.launch {
+            val prefs = container.preferences.current()
+            if (granted) {
+                container.preferences.setDataCategoryConsent(prefs.examAudioProvider, DataCategory.EXAM_AUDIO, true)
+                container.preferences.setDataCategoryConsent(prefs.activeLlmProvider, DataCategory.EXAM_AUDIO, true)
+            } else {
+                ProviderId.entries.forEach { pid ->
+                    container.preferences.setDataCategoryConsent(pid, DataCategory.EXAM_AUDIO, false)
+                }
+            }
+        }
+    }
+
     fun setCustomEndpoint(baseUrl: String, allowCleartext: Boolean) {
         container.appScope.launch { container.preferences.setCustomEndpoint(baseUrl, allowCleartext) }
     }

@@ -8,7 +8,10 @@ import android.os.VibratorManager
 import com.englishcoach.app.AppContainer
 import com.englishcoach.app.AudioUiEvent
 import com.englishcoach.app.core.audio.CoordinatorEvent
+import com.englishcoach.app.core.llm.MISSING_MODEL_PROMPT_ZH
+import com.englishcoach.app.core.llm.displayLabel
 import com.englishcoach.app.core.model.*
+import com.englishcoach.app.core.security.CredentialSlotState
 import com.englishcoach.app.feature.exam.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -40,11 +43,24 @@ internal fun computeExamSelectionState(config: ExamConfig): Pair<List<String>, S
     return config.targetLevels to defaultLevel
 }
 
+enum class ExamConsentPurpose {
+    START_EXAM,
+    RETRY_SCORING
+}
+
+data class PendingExamConsent(
+    val purpose: ExamConsentPurpose,
+    val transcriptionProvider: ProviderId,
+    val evalProvider: ProviderId,
+    val retryAttemptIds: List<String> = emptyList()
+)
+
 data class ExamUiState(
     val selectedExamType: ExamType = ExamType.TOEFL_2026,
     val availableTargetLevels: List<String> = emptyList(),
     val selectedTargetLevel: String = "",
     val pastSessions: List<ExamSession> = emptyList(),
+    val pastSessionSummaries: Map<String, String> = emptyMap(),
     val activeConfig: ExamConfig? = null,
     val activeSession: ExamSession? = null,
     val flowState: ExamFlowState = ExamFlowState.Idle,
@@ -53,6 +69,7 @@ data class ExamUiState(
     val part2Notes: String = "",
     val part2CueCollapsed: Boolean = false,
     val showExitConfirm: Boolean = false,
+    val pendingExamConsent: PendingExamConsent? = null,
     val activeReport: DualTrackExamReport? = null,
     val playingAttemptId: String? = null,
     val statusBanner: String? = null
@@ -71,6 +88,8 @@ class ExamController(private val container: AppContainer) {
 
     private var reducer: ExamStateReducer? = null
     private var tickJob: Job? = null
+    private var reportPollJob: Job? = null
+    private var reportSessionGeneration: Long = 0L
     private var activeRecordingTurn: ExamTurn? = null
     private var lastHapticTriggeredForTurn: String? = null
 
@@ -93,7 +112,24 @@ class ExamController(private val container: AppContainer) {
     fun refreshSessions() {
         container.appScope.launch {
             val list = container.store.listExamSessions()
-            _ui.update { it.copy(pastSessions = list) }
+            val allTurns = container.store.listAllExamTurns().groupBy { it.sessionUuid }
+            val jobsMap = container.store.listPendingJobs().associateBy { it.attemptId }
+            val summaries = mutableMapOf<String, String>()
+            for (sess in list) {
+                if (sess.examType == ExamType.TOEIC) {
+                    val cfg = runCatching { ExamConfigLoader.loadFromAssets(container.context, ExamType.TOEIC) }.getOrNull()
+                    if (cfg != null) {
+                        val rep = ExamReportBuilder.build(sess, cfg, allTurns[sess.uuid].orEmpty(), jobsMap)
+                        val s = rep.toeicSummary
+                        summaries[sess.uuid] = if (s != null && s.scoredCount > 0) {
+                            "Q3–Q11：${s.earnedScore} / ${s.maxScore}"
+                        } else {
+                            "尚未評分"
+                        }
+                    }
+                }
+            }
+            _ui.update { it.copy(pastSessions = list, pastSessionSummaries = summaries) }
         }
     }
 
@@ -129,36 +165,199 @@ class ExamController(private val container: AppContainer) {
         container.appScope.launch {
             val prefs = container.preferences.current()
             if (prefs.activeLlmModel.isBlank() || (prefs.examAudioProvider != ProviderId.OPENAI && prefs.examAudioModel.isBlank())) {
-                _ui.update { it.copy(statusBanner = com.englishcoach.app.core.llm.MISSING_MODEL_PROMPT_ZH) }
+                _ui.update { it.copy(statusBanner = MISSING_MODEL_PROMPT_ZH) }
                 return@launch
             }
-            val gen = container.store.getGlobalDbGeneration()
-            val session = ExamSession(
-                examType = type,
-                targetLevelLabel = target,
-                examConfigVersion = cfg.configVersion,
-                capturedGlobalDbGeneration = gen,
-                createdAtEpochMs = container.clock.nowEpochMs(),
-                updatedAtEpochMs = container.clock.nowEpochMs()
-            )
-            container.store.upsertExamSession(session)
-            val r = ExamStateReducer(cfg.items, container.clock)
-            reducer = r
-            val initial = r.reduce(ExamFlowState.Idle, ExamReducerAction.StartSession)
-            _ui.update {
-                it.copy(
-                    activeConfig = cfg,
-                    activeSession = session,
-                    flowState = initial,
-                    activeReport = null,
-                    part2Notes = "",
-                    part2CueCollapsed = false,
-                    statusBanner = null
-                )
+            val trKey = (container.vault.getSlotState(prefs.examAudioProvider) as? CredentialSlotState.Valid)?.apiKey
+            if (trKey == null) {
+                _ui.update {
+                    it.copy(statusBanner = "考試錄音轉文字需要 ${prefs.examAudioProvider.displayLabel()} 金鑰，請到設定頁儲存")
+                }
+                return@launch
             }
-            container.interruptionMonitor.startMonitoring()
-            startTickLoop()
-            driveCurrentFlowState(initial, cfg, session)
+            val evalKey = (container.vault.getSlotState(prefs.activeLlmProvider) as? CredentialSlotState.Valid)?.apiKey
+            if (evalKey == null) {
+                _ui.update {
+                    it.copy(statusBanner = "考試評分需要 ${prefs.activeLlmProvider.displayLabel()} 金鑰，請到設定頁儲存")
+                }
+                return@launch
+            }
+            if (!prefs.isDataAuthorized(prefs.examAudioProvider, DataCategory.EXAM_AUDIO) ||
+                !prefs.isDataAuthorized(prefs.activeLlmProvider, DataCategory.EXAM_AUDIO)
+            ) {
+                _ui.update {
+                    it.copy(
+                        pendingExamConsent = PendingExamConsent(
+                            purpose = ExamConsentPurpose.START_EXAM,
+                            transcriptionProvider = prefs.examAudioProvider,
+                            evalProvider = prefs.activeLlmProvider
+                        )
+                    )
+                }
+                return@launch
+            }
+            createAndLaunchExamSession(type, cfg, target)
+        }
+    }
+
+    private suspend fun createAndLaunchExamSession(type: ExamType, cfg: ExamConfig, target: String) {
+        val gen = container.store.getGlobalDbGeneration()
+        val session = ExamSession(
+            examType = type,
+            targetLevelLabel = target,
+            examConfigVersion = cfg.configVersion,
+            capturedGlobalDbGeneration = gen,
+            createdAtEpochMs = container.clock.nowEpochMs(),
+            updatedAtEpochMs = container.clock.nowEpochMs()
+        )
+        container.store.upsertExamSession(session)
+        val r = ExamStateReducer(cfg.items, container.clock)
+        reducer = r
+        val initial = r.reduce(ExamFlowState.Idle, ExamReducerAction.StartSession)
+        _ui.update {
+            it.copy(
+                activeConfig = cfg,
+                activeSession = session,
+                flowState = initial,
+                activeReport = null,
+                pendingExamConsent = null,
+                part2Notes = "",
+                part2CueCollapsed = false,
+                statusBanner = null
+            )
+        }
+        container.interruptionMonitor.startMonitoring()
+        startTickLoop()
+        driveCurrentFlowState(initial, cfg, session)
+    }
+
+    fun confirmExamConsent() {
+        val pending = _ui.value.pendingExamConsent ?: return
+        container.appScope.launch {
+            container.preferences.setDataCategoryConsent(pending.transcriptionProvider, DataCategory.EXAM_AUDIO, true)
+            container.preferences.setDataCategoryConsent(pending.evalProvider, DataCategory.EXAM_AUDIO, true)
+            _ui.update { it.copy(pendingExamConsent = null) }
+            when (pending.purpose) {
+                ExamConsentPurpose.START_EXAM -> startNewExam()
+                ExamConsentPurpose.RETRY_SCORING -> executeRetryTurns(pending.retryAttemptIds)
+            }
+        }
+    }
+
+    fun cancelExamConsent() {
+        _ui.update { it.copy(pendingExamConsent = null) }
+    }
+
+    fun retryTurnScoring(attemptId: String) {
+        requestRetryTurns(listOf(attemptId))
+    }
+
+    fun retryAllFailedScoring() {
+        val report = _ui.value.activeReport ?: return
+        val ids = report.turnRows.filter { it.canRetry }.map { it.attemptId }
+        if (ids.isEmpty()) return
+        requestRetryTurns(ids)
+    }
+
+    private fun requestRetryTurns(attemptIds: List<String>) {
+        if (attemptIds.isEmpty()) return
+        container.appScope.launch {
+            val prefs = container.preferences.current()
+            if (prefs.activeLlmModel.isBlank() || (prefs.examAudioProvider != ProviderId.OPENAI && prefs.examAudioModel.isBlank())) {
+                _ui.update { it.copy(statusBanner = MISSING_MODEL_PROMPT_ZH) }
+                return@launch
+            }
+            val trKey = (container.vault.getSlotState(prefs.examAudioProvider) as? CredentialSlotState.Valid)?.apiKey
+            if (trKey == null) {
+                _ui.update {
+                    it.copy(statusBanner = "考試錄音轉文字需要 ${prefs.examAudioProvider.displayLabel()} 金鑰，請到設定頁儲存")
+                }
+                return@launch
+            }
+            val evalKey = (container.vault.getSlotState(prefs.activeLlmProvider) as? CredentialSlotState.Valid)?.apiKey
+            if (evalKey == null) {
+                _ui.update {
+                    it.copy(statusBanner = "考試評分需要 ${prefs.activeLlmProvider.displayLabel()} 金鑰，請到設定頁儲存")
+                }
+                return@launch
+            }
+            if (!prefs.isDataAuthorized(prefs.examAudioProvider, DataCategory.EXAM_AUDIO) ||
+                !prefs.isDataAuthorized(prefs.activeLlmProvider, DataCategory.EXAM_AUDIO)
+            ) {
+                _ui.update {
+                    it.copy(
+                        pendingExamConsent = PendingExamConsent(
+                            purpose = ExamConsentPurpose.RETRY_SCORING,
+                            transcriptionProvider = prefs.examAudioProvider,
+                            evalProvider = prefs.activeLlmProvider,
+                            retryAttemptIds = attemptIds
+                        )
+                    )
+                }
+                return@launch
+            }
+            executeRetryTurns(attemptIds)
+        }
+    }
+
+    private suspend fun executeRetryTurns(attemptIds: List<String>) {
+        val now = container.clock.nowEpochMs()
+        val currentGen = container.store.getGlobalDbGeneration()
+        val enqueuedPairs = mutableListOf<Pair<String, String>>()
+        container.store.runInTransaction {
+            for (attemptId in attemptIds) {
+                val turn = container.store.getExamTurn(attemptId) ?: continue
+                if (!turn.audioFilePresent && turn.transcriptText.isNullOrBlank()) continue
+                val jobId = "transcribe:$attemptId"
+                val existingJob = container.store.getPendingJob(jobId)
+                if (existingJob != null) {
+                    container.store.upsertPendingJob(
+                        existingJob.copy(
+                            status = PendingJobStatus.QUEUED,
+                            canceled = false,
+                            attemptCount = 0,
+                            lastError = null,
+                            capturedGlobalDbGeneration = currentGen,
+                            updatedAtEpochMs = now
+                        )
+                    )
+                } else {
+                    container.store.insertPendingJobIfAbsent(
+                        PendingJob(
+                            jobId = jobId,
+                            attemptId = attemptId,
+                            sessionUuid = turn.sessionUuid,
+                            capturedGlobalDbGeneration = currentGen,
+                            status = PendingJobStatus.QUEUED,
+                            canceled = false,
+                            attemptCount = 0,
+                            lastError = null,
+                            updatedAtEpochMs = now
+                        )
+                    )
+                }
+                container.store.upsertExamTurn(
+                    turn.copy(
+                        flowState = ExamTurnFlowState.AUDIO_READY,
+                        updatedAtEpochMs = now
+                    )
+                )
+                enqueuedPairs += attemptId to jobId
+            }
+        }
+        enqueuedPairs.forEach { (attemptId, jobId) ->
+            container.scheduler.cancelUniqueTurnWork(attemptId)
+            container.scheduler.enqueueUniqueTurnWork(attemptId, jobId)
+        }
+        val sess = _ui.value.activeSession ?: return
+        val cfg = _ui.value.activeConfig ?: ExamConfigLoader.loadFromAssets(container.context, sess.examType)
+        val gen = ++reportSessionGeneration
+        val report = loadReport(sess, cfg)
+        if (reportSessionGeneration == gen) {
+            _ui.update { it.copy(activeReport = report, statusBanner = null) }
+            if (report.pendingItemCount > 0) {
+                startReportPolling(sess, cfg, gen)
+            }
         }
     }
 
@@ -225,12 +424,35 @@ class ExamController(private val container: AppContainer) {
         }
     }
 
+    /**
+     * Read-only report opener: NEVER writes or bumps updatedAtEpochMs on past sessions.
+     */
     fun openSessionReport(session: ExamSession) {
+        reportPollJob?.cancel()
+        val gen = ++reportSessionGeneration
         val cfg = ExamConfigLoader.loadFromAssets(container.context, session.examType)
-        finishAndShowReport(session, cfg)
+        container.appScope.launch {
+            val report = loadReport(session, cfg)
+            if (reportSessionGeneration != gen) return@launch
+            _ui.update {
+                it.copy(
+                    activeSession = session,
+                    activeConfig = cfg,
+                    activeReport = report,
+                    flowState = ExamFlowState.CompletedSession,
+                    statusBanner = null
+                )
+            }
+            if (report.pendingItemCount > 0) {
+                startReportPolling(session, cfg, gen)
+            }
+        }
     }
 
     fun closeReport() {
+        reportPollJob?.cancel()
+        reportPollJob = null
+        reportSessionGeneration++
         container.examSelfPlayer.stop()
         _ui.update {
             it.copy(
@@ -238,7 +460,8 @@ class ExamController(private val container: AppContainer) {
                 activeSession = null,
                 activeConfig = null,
                 flowState = ExamFlowState.Idle,
-                playingAttemptId = null
+                playingAttemptId = null,
+                statusBanner = null
             )
         }
         refreshSessions()
@@ -268,6 +491,28 @@ class ExamController(private val container: AppContainer) {
         container.appScope.launch {
             container.reconciler.deleteSingleSession(sessionUuid)
             refreshSessions()
+        }
+    }
+
+    private suspend fun loadReport(sess: ExamSession, cfg: ExamConfig): DualTrackExamReport {
+        val turns = container.store.listExamTurns(sess.uuid)
+        val jobsMap = container.store.listPendingJobs().associateBy { it.attemptId }
+        return ExamReportBuilder.build(sess, cfg, turns, jobsMap)
+    }
+
+    private fun startReportPolling(sess: ExamSession, cfg: ExamConfig, gen: Long) {
+        reportPollJob?.cancel()
+        reportPollJob = container.appScope.launch {
+            while (reportSessionGeneration == gen) {
+                delay(2000L)
+                if (reportSessionGeneration != gen || _ui.value.activeReport == null) break
+                val report = loadReport(sess, cfg)
+                if (reportSessionGeneration != gen || _ui.value.activeReport == null) break
+                _ui.update { cur ->
+                    if (cur.activeReport?.sessionUuid == sess.uuid) cur.copy(activeReport = report) else cur
+                }
+                if (report.pendingItemCount == 0) break
+            }
         }
     }
 
@@ -394,18 +639,24 @@ class ExamController(private val container: AppContainer) {
     }
 
     private fun finishAndShowReport(sess: ExamSession, cfg: ExamConfig?) {
+        reportPollJob?.cancel()
+        val gen = ++reportSessionGeneration
         container.appScope.launch {
             val loadedCfg = cfg ?: ExamConfigLoader.loadFromAssets(container.context, sess.examType)
             val completedSess = sess.copy(completed = true, updatedAtEpochMs = container.clock.nowEpochMs())
             container.store.upsertExamSession(completedSess)
-            val turns = container.store.listExamTurns(sess.uuid)
-            val report = ExamReportBuilder.build(completedSess, loadedCfg, turns)
+            val report = loadReport(completedSess, loadedCfg)
+            if (reportSessionGeneration != gen) return@launch
             _ui.update {
                 it.copy(
                     activeSession = completedSess,
+                    activeConfig = loadedCfg,
                     activeReport = report,
                     flowState = ExamFlowState.CompletedSession
                 )
+            }
+            if (report.pendingItemCount > 0) {
+                startReportPolling(completedSess, loadedCfg, gen)
             }
         }
     }

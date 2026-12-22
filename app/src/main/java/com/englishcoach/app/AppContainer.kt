@@ -39,7 +39,11 @@ import com.englishcoach.app.core.security.DataStoreCredentialBackingStore
 import com.englishcoach.app.core.security.KeystoreCryptoEngine
 import com.englishcoach.app.core.security.OriginSpec
 import com.englishcoach.app.core.security.SecureHttpClientFactory
+import com.englishcoach.app.feature.exam.ExamConfigLoader
+import com.englishcoach.app.feature.exam.ExamTurnProcessOutcome
 import com.englishcoach.app.feature.exam.ExamTurnProcessor
+import com.englishcoach.app.core.llm.displayLabel
+import com.englishcoach.app.core.model.PendingJobStatus
 import com.englishcoach.app.feature.exam.WorkManagerBackgroundJobScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -96,7 +100,15 @@ class AppContainer(val context: Context, dbName: String = "lingoforge_coach.db")
     val validator = RoleplayTurnValidator()
     val roleplayEngine = RoleplayEngine(store, executor, validator, clock)
     val flashcardGrader = FlashcardGrader(store, executor, clock)
-    val examTurnProcessor = ExamTurnProcessor(store, reconciler, executor, clock)
+    val examTurnProcessor = ExamTurnProcessor(
+        store = store,
+        reconciler = reconciler,
+        executor = executor,
+        clock = clock,
+        currentConfigProvider = { examType ->
+            runCatching { ExamConfigLoader.loadFromAssets(context, examType) }.getOrNull()
+        }
+    )
 
     val ttsDiskCache = CloudTtsDiskCache(context.cacheDir)
     val sttPrivacyRouter = SttPrivacyRouter(AndroidSttEnvironmentProbe(context))
@@ -224,12 +236,19 @@ class AppContainer(val context: Context, dbName: String = "lingoforge_coach.db")
         val trId = prefs.examAudioProvider
         val evalId = prefs.activeLlmProvider
         if (prefs.activeLlmModel.isBlank() || (trId != ProviderId.OPENAI && prefs.examAudioModel.isBlank())) {
-            return ListenableWorker.Result.retry()
+            markExamJobActionRequired(jobId, com.englishcoach.app.core.llm.MISSING_MODEL_PROMPT_ZH)
+            return ListenableWorker.Result.success()
         }
         val trKey = (vault.getSlotState(trId) as? CredentialSlotState.Valid)?.apiKey
-            ?: return ListenableWorker.Result.retry()
+        if (trKey == null) {
+            markExamJobActionRequired(jobId, "考試錄音轉文字需要 ${trId.displayLabel()} 金鑰，請到設定頁儲存")
+            return ListenableWorker.Result.success()
+        }
         val evalKey = (vault.getSlotState(evalId) as? CredentialSlotState.Valid)?.apiKey
-            ?: return ListenableWorker.Result.retry()
+        if (evalKey == null) {
+            markExamJobActionRequired(jobId, "考試評分需要 ${evalId.displayLabel()} 金鑰，請到設定頁儲存")
+            return ListenableWorker.Result.success()
+        }
 
         val outcome = examTurnProcessor.processTurn(
             attemptId = attemptId,
@@ -241,10 +260,27 @@ class AppContainer(val context: Context, dbName: String = "lingoforge_coach.db")
             evalModel = prefs.activeLlmModel,
             evalKey = evalKey
         )
-        return if (outcome == com.englishcoach.app.core.data.WorkerCommitOutcome.COMMITTED) {
-            ListenableWorker.Result.success()
-        } else {
-            ListenableWorker.Result.success()
+        return when (outcome) {
+            ExamTurnProcessOutcome.RETRYABLE_FAILURE -> ListenableWorker.Result.retry()
+            ExamTurnProcessOutcome.COMPLETED,
+            ExamTurnProcessOutcome.DISCARDED_STALE,
+            ExamTurnProcessOutcome.ACTION_REQUIRED -> ListenableWorker.Result.success()
+        }
+    }
+
+    private suspend fun markExamJobActionRequired(jobId: String, errorMsg: String) {
+        val currentGen = store.getGlobalDbGeneration()
+        store.runInTransaction {
+            val cur = store.getPendingJob(jobId)
+            if (cur != null && !cur.canceled && cur.capturedGlobalDbGeneration == currentGen) {
+                store.upsertPendingJob(
+                    cur.copy(
+                        status = PendingJobStatus.RETRY_WAIT,
+                        lastError = errorMsg,
+                        updatedAtEpochMs = clock.nowEpochMs()
+                    )
+                )
+            }
         }
     }
 }

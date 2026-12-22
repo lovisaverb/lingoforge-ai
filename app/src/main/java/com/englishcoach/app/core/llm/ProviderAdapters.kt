@@ -118,6 +118,24 @@ internal fun buildJsonSchemaObject(kind: SchemaKind): JsonObject = when (kind) {
         put("additionalProperties", false)
     }
 
+    SchemaKind.TOEIC_TURN_EVAL -> buildJsonObject {
+        put("type", "object")
+        putJsonObject("properties") {
+            putJsonObject("score") { put("type", "integer") }
+            putJsonObject("reasonZh") { put("type", "string") }
+            putJsonObject("nextLevelZh") { put("type", "string") }
+            putJsonObject("citedEvidence") {
+                put("type", "array")
+                putJsonObject("items") { put("type", "string") }
+            }
+            putJsonObject("improvedSample") { put("type", "string") }
+        }
+        putJsonArray("required") {
+            add("score"); add("reasonZh"); add("nextLevelZh"); add("citedEvidence"); add("improvedSample")
+        }
+        put("additionalProperties", false)
+    }
+
     else -> buildJsonObject {
         put("type", "object")
         put("additionalProperties", true)
@@ -171,7 +189,10 @@ class GeminiProvider(
                 putJsonObject("generationConfig") {
                     put("temperature", request.temperature)
                     put("responseMimeType", "application/json")
-                    if (request.schemaKind == SchemaKind.ROLEPLAY_TURN || request.schemaKind == SchemaKind.PROBE_HELLO) {
+                    if (request.schemaKind == SchemaKind.ROLEPLAY_TURN ||
+                        request.schemaKind == SchemaKind.PROBE_HELLO ||
+                        request.schemaKind == SchemaKind.TOEIC_TURN_EVAL
+                    ) {
                         put("responseJsonSchema", buildJsonSchemaObject(request.schemaKind))
                     }
                     putJsonObject("thinkingConfig") {
@@ -210,7 +231,11 @@ class GeminiProvider(
             }
         }
 
-    private fun parseGeminiResponse(raw: String, attemptId: String): LlmResult<String> {
+    private fun parseGeminiResponse(
+        raw: String,
+        attemptId: String,
+        allowEmptyText: Boolean = false
+    ): LlmResult<String> {
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
             ?: return LlmResult.SchemaInvalid(null, "無法解析 Gemini 回應 JSON", attemptId)
 
@@ -236,6 +261,9 @@ class GeminiProvider(
             ?.joinToString("")
             .orEmpty()
         if (text.isBlank()) {
+            if (allowEmptyText) {
+                return LlmResult.Ok("", "", usage, attemptId)
+            }
             return LlmResult.SchemaInvalid(null, "Gemini 回傳內容為空", attemptId)
         }
         return LlmResult.Ok(text, text, usage, attemptId)
@@ -301,7 +329,7 @@ class GeminiProvider(
                         LlmResult.NetworkError("轉錄失敗 HTTP ${resp.code}", attemptId, resp.code)
                     }
                 }
-                parseGeminiResponse(raw, attemptId)
+                parseGeminiResponse(raw, attemptId, allowEmptyText = true)
             }
         } catch (e: RedirectBlockedException) {
             LlmResult.RedirectBlocked(e.message ?: "跨站轉址已阻擋", attemptId)
@@ -446,7 +474,10 @@ class OpenAiCompatProvider(
                 }
                 putJsonObject("text") {
                     putJsonObject("format") {
-                        if (request.schemaKind == SchemaKind.ROLEPLAY_TURN || request.schemaKind == SchemaKind.PROBE_HELLO) {
+                        if (request.schemaKind == SchemaKind.ROLEPLAY_TURN ||
+                            request.schemaKind == SchemaKind.PROBE_HELLO ||
+                            request.schemaKind == SchemaKind.TOEIC_TURN_EVAL
+                        ) {
                             put("type", "json_schema")
                             put("name", request.schemaKind.name.lowercase())
                             put("strict", true)
@@ -465,7 +496,9 @@ class OpenAiCompatProvider(
                 }
                 putJsonObject("response_format") {
                     val useStrictSchema = ProviderCapabilityMatrix.forProvider(providerId).openAiStrictSchema &&
-                        (request.schemaKind == SchemaKind.ROLEPLAY_TURN || request.schemaKind == SchemaKind.PROBE_HELLO)
+                        (request.schemaKind == SchemaKind.ROLEPLAY_TURN ||
+                            request.schemaKind == SchemaKind.PROBE_HELLO ||
+                            request.schemaKind == SchemaKind.TOEIC_TURN_EVAL)
                     if (useStrictSchema) {
                         put("type", "json_schema")
                         putJsonObject("json_schema") {
@@ -719,6 +752,14 @@ class FakeLlmProvider(
         if (request.schemaKind == SchemaKind.PROBE_HELLO) {
             val okJson = """{"ok":true,"message":"ready"}"""
             return LlmResult.Ok(okJson, okJson, LlmUsage(inputTokens = 12, outputTokens = 8), newUuid())
+        }
+        if (request.schemaKind == SchemaKind.EXAM_TURN_EVAL) {
+            val evalJson = """{"lexicalDiversity":4,"grammarAccuracy":4,"coherenceRelevance":4,"citedEvidence":[],"topImprovementZh":"可以多加一個具體例子。","improvedSample":"I usually prefer studying in a quiet library because it helps me focus."}"""
+            return LlmResult.Ok(evalJson, evalJson, LlmUsage(inputTokens = 60, outputTokens = 40), newUuid())
+        }
+        if (request.schemaKind == SchemaKind.TOEIC_TURN_EVAL) {
+            val toeicJson = """{"score":2,"reasonZh":"已回應題目重點，但細節可以更完整。","nextLevelZh":"加上一個具體原因或例子即可拉高分數。","citedEvidence":[],"improvedSample":"I usually attend about five online meetings each week."}"""
+            return LlmResult.Ok(toeicJson, toeicJson, LlmUsage(inputTokens = 60, outputTokens = 40), newUuid())
         }
         val payload = """
             {

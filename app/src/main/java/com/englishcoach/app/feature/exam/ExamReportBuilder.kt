@@ -7,9 +7,9 @@ import kotlin.math.roundToInt
 
 @Serializable
 data class ExamTurnEvalDetail(
-    val lexicalDiversity: Int = 3, // 1..5
-    val grammarAccuracy: Int = 3,  // 1..5
-    val coherenceRelevance: Int = 3, // 1..5
+    val lexicalDiversity: Int, // 1..5 (required, no default)
+    val grammarAccuracy: Int,  // 1..5 (required, no default)
+    val coherenceRelevance: Int, // 1..5 (required, no default)
     val citedEvidence: List<String> = emptyList(),
     val topImprovementZh: String = "",
     val improvedSample: String = ""
@@ -20,6 +20,15 @@ data class ExamDimensionSummary(
     val grammarAvg: Double,
     val coherenceAvg: Double,
     val citedQuotes: List<String>
+)
+
+data class ToeicScoreSummary(
+    val earnedScore: Int,
+    val maxScore: Int,
+    val scoredCount: Int,
+    val pendingCount: Int,
+    val failedCount: Int,
+    val estimatedInterval: String?
 )
 
 data class ExamTurnReportRow(
@@ -33,7 +42,12 @@ data class ExamTurnReportRow(
     val transcriptText: String?,
     val werDiffRate: Double?,
     val werUnassessable: Boolean,
-    val evalDetail: ExamTurnEvalDetail?
+    val evalDetail: ExamTurnEvalDetail?,
+    val promptText: String = "",
+    val toeicEval: ToeicTurnEvalDetail? = null,
+    val lastError: String? = null,
+    val canRetry: Boolean = false,
+    val missingAudioAndTranscript: Boolean = false
 )
 
 data class DualTrackExamReport(
@@ -50,40 +64,117 @@ data class DualTrackExamReport(
     val nonOfficialTextInterval: String?, // Secondary track ONLY when sufficientEvidence == true
     val intervalCaveatZh: String,
     val turnRows: List<ExamTurnReportRow>,
-    val simulationModified: Boolean
+    val simulationModified: Boolean,
+    val toeicSummary: ToeicScoreSummary? = null,
+    val completedItemCount: Int = 0,
+    val pendingItemCount: Int = 0,
+    val failedItemCount: Int = 0
 )
 
 object ExamReportBuilder {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun build(session: ExamSession, config: ExamConfig, turns: List<ExamTurn>): DualTrackExamReport {
-        val rows = turns.sortedBy { it.itemIndex }.map { t ->
-            val detail = t.evalJson?.let { raw ->
-                runCatching { json.decodeFromString<ExamTurnEvalDetail>(raw) }.getOrNull()
+    fun build(
+        session: ExamSession,
+        config: ExamConfig,
+        turns: List<ExamTurn>,
+        jobsByAttemptId: Map<String, PendingJob> = emptyMap()
+    ): DualTrackExamReport {
+        val isToeic = session.examType == ExamType.TOEIC
+        val turnsByIndex = turns.groupBy { it.itemIndex }
+
+        val rows: List<ExamTurnReportRow> = if (isToeic) {
+            config.items.sortedBy { it.index }.map { item ->
+                val candidates = turnsByIndex[item.index].orEmpty()
+                val chosen = candidates
+                    .filter { it.audioFilePresent || !it.transcriptText.isNullOrBlank() || it.evalJson != null }
+                    .maxByOrNull { it.updatedAtEpochMs }
+                    ?: candidates.maxByOrNull { it.updatedAtEpochMs }
+                if (chosen == null) {
+                    ExamTurnReportRow(
+                        attemptId = "unanswered:${session.uuid}:${item.index}",
+                        itemIndex = item.index,
+                        taskKind = item.taskKind,
+                        reportStatus = ExamReportStatus.UNANSWERED,
+                        audioFilePresent = false,
+                        finalAudioPath = null,
+                        recordedDurationMs = 0L,
+                        transcriptText = null,
+                        werDiffRate = null,
+                        werUnassessable = false,
+                        evalDetail = null,
+                        promptText = item.promptText
+                    )
+                } else {
+                    buildRowFromTurn(chosen, item.promptText, jobsByAttemptId[chosen.attemptId], isToeic = true)
+                }
             }
-            ExamTurnReportRow(
-                attemptId = t.attemptId,
-                itemIndex = t.itemIndex,
-                taskKind = t.taskKind,
-                reportStatus = t.flowState.toReportStatus(),
-                audioFilePresent = t.audioFilePresent,
-                finalAudioPath = t.finalAudioPath,
-                recordedDurationMs = t.recordedDurationMs,
-                transcriptText = t.transcriptText,
-                werDiffRate = t.werDiffRate,
-                werUnassessable = t.werUnassessable,
-                evalDetail = detail
-            )
+        } else {
+            turns.sortedBy { it.itemIndex }.map { t ->
+                val itemPrompt = config.items.firstOrNull { it.index == t.itemIndex }?.promptText.orEmpty()
+                buildRowFromTurn(t, itemPrompt, jobsByAttemptId[t.attemptId], isToeic = false)
+            }
         }
 
         val answeredCount = rows.count {
             it.reportStatus == ExamReportStatus.VALID_RESPONSE ||
                 it.reportStatus == ExamReportStatus.PENDING_TRANSCRIPTION
         }
+        val pendingCount = rows.count { it.reportStatus == ExamReportStatus.PENDING_TRANSCRIPTION }
+        val failedCount = rows.count { it.reportStatus == ExamReportStatus.TRANSCRIPTION_FAILED }
+        val completedCount = rows.count { it.reportStatus == ExamReportStatus.VALID_RESPONSE }
 
-        // Strict metric isolation: TOEIC Q1-Q2 Read Aloud & TOEFL Listen & Repeat are NEVER included
-        // in free-production lexical/grammar scoring!
         val freeProdConfigItems = config.items.filter { it.taskKind.isFreeProduction() && !it.practiceOnly }
+
+        if (isToeic) {
+            val freeProdRows = rows.filter { it.taskKind.isFreeProduction() }
+            val scoredRows = freeProdRows.filter { it.reportStatus == ExamReportStatus.VALID_RESPONSE && it.toeicEval != null }
+            val unansweredRows = freeProdRows.filter { it.reportStatus == ExamReportStatus.UNANSWERED }
+            val earned = scoredRows.sumOf { it.toeicEval?.score ?: 0 }
+            val maxScore = scoredRows.sumOf { ToeicRubric.maxScoreFor(it.taskKind) } +
+                unansweredRows.sumOf { ToeicRubric.maxScoreFor(it.taskKind) }
+            val freePending = freeProdRows.count { it.reportStatus == ExamReportStatus.PENDING_TRANSCRIPTION }
+            val freeFailed = freeProdRows.count { it.reportStatus == ExamReportStatus.TRANSCRIPTION_FAILED }
+
+            val estimatedInterval = if (scoredRows.size >= 5 && freePending == 0 && pendingCount == 0 && maxScore > 0) {
+                val center = ((earned.toDouble() / maxScore.toDouble()) * 200.0 / 10.0).roundToInt() * 10
+                val low = (center - 10).coerceIn(0, 200)
+                val high = (center + 10).coerceIn(0, 200)
+                "估計 $low–$high / 200"
+            } else null
+
+            val summary = ToeicScoreSummary(
+                earnedScore = earned,
+                maxScore = maxScore,
+                scoredCount = scoredRows.size,
+                pendingCount = freePending,
+                failedCount = freeFailed,
+                estimatedInterval = estimatedInterval
+            )
+
+            return DualTrackExamReport(
+                sessionUuid = session.uuid,
+                examType = session.examType,
+                targetLevelLabel = session.targetLevelLabel,
+                totalItems = config.items.size,
+                answeredItemsCount = answeredCount,
+                assessableFreeProdTotal = freeProdConfigItems.size,
+                assessableValidCount = scoredRows.size,
+                sufficientEvidence = estimatedInterval != null,
+                insufficiencyReasonZh = null,
+                dimensions = null,
+                nonOfficialTextInterval = estimatedInterval,
+                intervalCaveatZh = "非官方估計：只看文字內容，不含發音和語調；ETS 沒有公開換算表，這裡直接按比例換算。",
+                turnRows = rows,
+                simulationModified = session.simulationModified || turns.any { it.simulationModified },
+                toeicSummary = summary,
+                completedItemCount = completedCount,
+                pendingItemCount = pendingCount,
+                failedItemCount = failedCount
+            )
+        }
+
+        // Strict metric isolation for TOEFL & IELTS
         val validFreeProdRows = rows.filter { row ->
             row.taskKind.isFreeProduction() &&
                 row.reportStatus == ExamReportStatus.VALID_RESPONSE &&
@@ -94,7 +185,7 @@ object ExamReportBuilder {
         val requiredFreeTurns = when (session.examType) {
             ExamType.TOEFL_2026 -> 2 // >= 2/4 Interview questions
             ExamType.IELTS -> 3      // >= ~50% of free turns (>= 2 parts / >=3 items)
-            ExamType.TOEIC -> 5      // >= 5/9 Q3-Q11 items
+            ExamType.TOEIC -> 5
         }
 
         val sufficient = validFreeProdRows.isNotEmpty() && validFreeProdRows.size >= requiredFreeTurns
@@ -131,7 +222,81 @@ object ExamReportBuilder {
             nonOfficialTextInterval = nonOfficialInterval,
             intervalCaveatZh = "僅依文字表現推估之非官方參考區間（未計入發音、重音、語調與聲學流暢度；僅供自主練習對照）。",
             turnRows = rows,
-            simulationModified = session.simulationModified || turns.any { it.simulationModified }
+            simulationModified = session.simulationModified || turns.any { it.simulationModified },
+            completedItemCount = completedCount,
+            pendingItemCount = pendingCount,
+            failedItemCount = failedCount
+        )
+    }
+
+    private fun buildRowFromTurn(
+        t: ExamTurn,
+        promptText: String,
+        job: PendingJob?,
+        isToeic: Boolean
+    ): ExamTurnReportRow {
+        val examDetail = if (!isToeic && t.taskKind.isFreeProduction()) {
+            t.evalJson?.let { raw ->
+                ToeicRubric.parseAndValidateExamEval(raw, t.transcriptText.orEmpty()).getOrNull()
+                    ?: runCatching { json.decodeFromString<ExamTurnEvalDetail>(raw) }
+                        .getOrNull()
+                        ?.takeIf { it.lexicalDiversity in 1..5 && it.grammarAccuracy in 1..5 && it.coherenceRelevance in 1..5 }
+            }
+        } else null
+
+        val toeicEval = if (isToeic && t.taskKind.isFreeProduction()) {
+            t.evalJson?.let { raw ->
+                ToeicRubric.parseAndValidateToeicEval(raw, t.taskKind, t.transcriptText.orEmpty()).getOrNull()
+            }
+        } else null
+
+        val baseStatus = t.flowState.toReportStatus()
+        val effectiveStatus = when {
+            baseStatus == ExamReportStatus.PENDING_TRANSCRIPTION &&
+                (job?.status == PendingJobStatus.RETRY_WAIT || job?.status == PendingJobStatus.FAILED) ->
+                ExamReportStatus.TRANSCRIPTION_FAILED
+            isToeic && t.taskKind.isFreeProduction() &&
+                baseStatus == ExamReportStatus.VALID_RESPONSE && toeicEval == null ->
+                ExamReportStatus.TRANSCRIPTION_FAILED
+            else -> baseStatus
+        }
+
+        val hasMediaOrText = t.audioFilePresent || !t.transcriptText.isNullOrBlank()
+        val isOldUncomparedReadAloud = isToeic &&
+            t.taskKind == ExamTaskKind.TOEIC_READ_ALOUD &&
+            t.werDiffRate == null &&
+            !t.werUnassessable &&
+            effectiveStatus == ExamReportStatus.VALID_RESPONSE &&
+            t.audioFilePresent
+        val canRetry = (effectiveStatus == ExamReportStatus.TRANSCRIPTION_FAILED && hasMediaOrText) ||
+            isOldUncomparedReadAloud
+        val missingMedia = effectiveStatus == ExamReportStatus.TRANSCRIPTION_FAILED && !hasMediaOrText
+
+        val lastError = if (effectiveStatus == ExamReportStatus.TRANSCRIPTION_FAILED) {
+            if (missingMedia) {
+                "錄音已不在，無法評分"
+            } else {
+                job?.lastError?.takeIf { it.isNotBlank() } ?: "評分失敗，請再試一次"
+            }
+        } else null
+
+        return ExamTurnReportRow(
+            attemptId = t.attemptId,
+            itemIndex = t.itemIndex,
+            taskKind = t.taskKind,
+            reportStatus = effectiveStatus,
+            audioFilePresent = t.audioFilePresent,
+            finalAudioPath = t.finalAudioPath,
+            recordedDurationMs = t.recordedDurationMs,
+            transcriptText = t.transcriptText,
+            werDiffRate = t.werDiffRate,
+            werUnassessable = t.werUnassessable,
+            evalDetail = examDetail,
+            promptText = promptText,
+            toeicEval = toeicEval,
+            lastError = lastError,
+            canRetry = canRetry,
+            missingAudioAndTranscript = missingMedia
         )
     }
 

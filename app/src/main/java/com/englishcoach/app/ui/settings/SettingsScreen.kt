@@ -478,6 +478,26 @@ fun SettingsRoute(
                         )
                         Text("每日預估花費提醒門檻 (Soft Alert)：\$${"%.2f".format(state.prefs.dailySoftAlertUsd)} USD")
                         Text("本機考場錄音佔用：${"%.2f".format(state.examRecordingsSizeMb)} MB")
+                        val examAudioAuthorized = state.prefs.isDataAuthorized(state.prefs.examAudioProvider, DataCategory.EXAM_AUDIO) &&
+                            state.prefs.isDataAuthorized(state.prefs.activeLlmProvider, DataCategory.EXAM_AUDIO)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text("允許把考試錄音送到雲端評分", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "目前轉錄：${state.prefs.examAudioProvider.displayLabel()} · 評分：${state.prefs.activeLlmProvider.displayLabel()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = examAudioAuthorized,
+                                onCheckedChange = { controller.setExamAudioConsent(it) }
+                            )
+                        }
                         OutlinedButton(
                             onClick = { controller.cleanupCompletedExamAudio() },
                             modifier = Modifier.fillMaxWidth()

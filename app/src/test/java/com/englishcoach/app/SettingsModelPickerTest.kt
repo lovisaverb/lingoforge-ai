@@ -15,6 +15,7 @@ import com.englishcoach.app.core.llm.MISSING_MODEL_PROMPT_ZH
 import com.englishcoach.app.core.llm.PracticeModelProber
 import com.englishcoach.app.core.llm.filterPracticeModels
 import com.englishcoach.app.core.model.*
+import com.englishcoach.app.feature.exam.ExamTurnProcessOutcome
 import com.englishcoach.app.feature.exam.ExamTurnProcessor
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -192,7 +193,7 @@ class SettingsModelPickerTest {
             evalModel = "",
             evalKey = "test-key"
         )
-        assertEquals(WorkerCommitOutcome.DISCARDED_STALE, outcome)
+        assertEquals(ExamTurnProcessOutcome.ACTION_REQUIRED, outcome)
         assertEquals(MISSING_MODEL_PROMPT_ZH, store.getPendingJob(jobId)?.lastError)
         assertEquals(PendingJobStatus.RETRY_WAIT, store.getPendingJob(jobId)?.status)
         assertEquals(0, fake.dispatchCount)

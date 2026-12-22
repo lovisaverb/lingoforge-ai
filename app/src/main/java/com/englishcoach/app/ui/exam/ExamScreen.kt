@@ -12,8 +12,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.englishcoach.app.core.llm.displayLabel
 import com.englishcoach.app.core.model.*
 import com.englishcoach.app.feature.exam.*
 import com.englishcoach.app.ui.components.LabeledExposedDropdown
@@ -21,6 +23,15 @@ import com.englishcoach.app.ui.components.ScheduleAgendaCard
 import com.englishcoach.app.ui.components.ToeicVectorSceneIllustration
 import com.englishcoach.app.ui.theme.*
 import kotlinx.serialization.json.Json
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private fun formatExamDateTime(epochMs: Long): String {
+    val sdf = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.TAIWAN)
+    return sdf.format(Date(epochMs))
+}
 
 @Composable
 fun ExamRoute(
@@ -44,6 +55,27 @@ fun ExamRoute(
         )
     }
 
+    val pendingConsent = state.pendingExamConsent
+    if (pendingConsent != null) {
+        AlertDialog(
+            onDismissRequest = { controller.cancelExamConsent() },
+            title = { Text("考試錄音要送到雲端評分") },
+            text = {
+                Text("你的錄音會送到 ${pendingConsent.transcriptionProvider.displayLabel()} 轉成文字，逐字稿再送到 ${pendingConsent.evalProvider.displayLabel()} 評分。同意後不會再問，可以在設定頁關掉。")
+            },
+            confirmButton = {
+                Button(onClick = { controller.confirmExamConsent() }) {
+                    Text(
+                        if (pendingConsent.purpose == ExamConsentPurpose.RETRY_SCORING) "同意並評分" else "同意並開始"
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { controller.cancelExamConsent() }) { Text("取消") }
+            }
+        )
+    }
+
     BackHandler(enabled = state.isExamInProgress) {
         controller.requestExitConfirm(true)
     }
@@ -51,8 +83,12 @@ fun ExamRoute(
     when {
         state.activeReport != null -> ExamReportScreen(
             report = state.activeReport!!,
+            statusBanner = state.statusBanner,
             playingAttemptId = state.playingAttemptId,
             onTogglePlay = { controller.toggleSelfAudioReplay(it) },
+            onRetryTurn = { controller.retryTurnScoring(it) },
+            onRetryAll = { controller.retryAllFailedScoring() },
+            onClearBanner = { controller.clearBanner() },
             onBack = { controller.closeReport() },
             modifier = modifier
         )
@@ -175,10 +211,19 @@ private fun ExamHubScreen(
                             Column(Modifier.weight(1f)) {
                                 Text("${sess.examType.displayNameZh} (${sess.targetLevelLabel})", fontWeight = FontWeight.Bold)
                                 Text(
-                                    if (sess.simulationModified) "含重錄或中斷調整" else "標準完成紀錄",
+                                    formatExamDateTime(sess.createdAtEpochMs) +
+                                        if (sess.simulationModified) " · 含重錄或中斷調整" else " · 標準完成紀錄",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                val toeicSummary = state.pastSessionSummaries[sess.uuid]
+                                if (!toeicSummary.isNullOrBlank()) {
+                                    Text(
+                                        toeicSummary,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                             IconButton(onClick = { onDeleteSession(sess) }) {
                                 Icon(Icons.Default.Delete, contentDescription = "刪除")
@@ -375,13 +420,18 @@ private fun ExamActionPane(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExamReportScreen(
+fun ExamReportScreen(
     report: DualTrackExamReport,
+    statusBanner: String? = null,
     playingAttemptId: String?,
     onTogglePlay: (ExamTurnReportRow) -> Unit,
+    onRetryTurn: (String) -> Unit = {},
+    onRetryAll: () -> Unit = {},
+    onClearBanner: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val retryableCount = report.turnRows.count { it.canRetry }
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -401,72 +451,173 @@ private fun ExamReportScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
-            item {
-                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("作答覆蓋率統計", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("完成作答題數：${report.answeredItemsCount} / ${report.totalItems} 題")
-                        Text("納入文字評量題數（自由表達）：${report.assessableValidCount} / ${report.assessableFreeProdTotal} 題")
-                        Text("練習設定目標：${report.targetLevelLabel}", style = MaterialTheme.typography.bodySmall)
-                        if (report.simulationModified) {
-                            Text("⚠ 本場含重錄或裝置中斷調整，模擬條件與標準考試略有差異", style = MaterialTheme.typography.bodySmall, color = EvalAmber)
+            if (!statusBanner.isNullOrBlank()) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(statusBanner, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = onClearBanner) { Text("關閉") }
                         }
                     }
                 }
             }
 
-            item {
-                if (report.sufficientEvidence && report.dimensions != null) {
-                    val d = report.dimensions
-                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("主評量核心：可觀察文字維度表現", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("• 詞彙多樣性：${"%.1f".format(d.lexicalAvg)} / 5.0")
-                            Text("• 文法準確度：${"%.1f".format(d.grammarAvg)} / 5.0")
-                            Text("• 切題與組織：${"%.1f".format(d.coherenceAvg)} / 5.0")
-                            if (d.citedQuotes.isNotEmpty()) {
-                                Text("引用原話證據：", fontWeight = FontWeight.SemiBold)
-                                d.citedQuotes.forEach { q -> Text("「$q」", style = MaterialTheme.typography.bodySmall) }
+            if (report.toeicSummary != null) {
+                val s = report.toeicSummary
+                item {
+                    ElevatedCard(modifier = Modifier.fillMaxWidth().testTag("toeic_summary_card")) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "Q3–Q11 得分：${s.earnedScore} / ${s.maxScore}",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text("完成作答題數：${report.answeredItemsCount} / ${report.totalItems} 題")
+                            Text("練習設定目標：${report.targetLevelLabel}", style = MaterialTheme.typography.bodySmall)
+                            if (report.pendingItemCount > 0) {
+                                Text(
+                                    "評分中… 已完成 ${report.completedItemCount} / ${report.totalItems}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
-                            if (report.nonOfficialTextInterval != null) {
+                            if (s.pendingCount > 0) {
+                                Text("還有 ${s.pendingCount} 題評分中", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (s.failedCount > 0) {
+                                Text("${s.failedCount} 題評分失敗", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                            if (s.estimatedInterval != null) {
                                 HorizontalDivider()
                                 Surface(color = EvalAmberBg, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(report.nonOfficialTextInterval, fontWeight = FontWeight.Bold, color = EvalAmber)
+                                        Text(s.estimatedInterval, fontWeight = FontWeight.Bold, color = EvalAmber)
                                         Text(report.intervalCaveatZh, style = MaterialTheme.typography.bodySmall, color = EvalAmber)
                                     }
+                                }
+                            } else {
+                                Text(
+                                    "已評分 ${s.scoredCount} 題，滿 5 題才估計總分",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (report.simulationModified) {
+                                Text("⚠ 本場含重錄或裝置中斷調整，模擬條件與標準考試略有差異", style = MaterialTheme.typography.bodySmall, color = EvalAmber)
+                            }
+                            if (retryableCount >= 2) {
+                                Button(
+                                    onClick = onRetryAll,
+                                    modifier = Modifier.fillMaxWidth().testTag("retry_all_scoring_button")
+                                ) {
+                                    Text("全部重新評分")
                                 }
                             }
                         }
                     }
-                } else {
-                    Card(colors = CardDefaults.cardColors(containerColor = EvalAmberBg), modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            report.insufficiencyReasonZh ?: "有效自由表達證據不足，不產出總體維度評級與參考級分區間。",
-                            color = EvalAmber,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(14.dp)
-                        )
+                }
+            } else {
+                item {
+                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("作答覆蓋率統計", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("完成作答題數：${report.answeredItemsCount} / ${report.totalItems} 題")
+                            Text("納入文字評量題數（自由表達）：${report.assessableValidCount} / ${report.assessableFreeProdTotal} 題")
+                            Text("練習設定目標：${report.targetLevelLabel}", style = MaterialTheme.typography.bodySmall)
+                            if (report.pendingItemCount > 0) {
+                                Text("評分中… 已完成 ${report.completedItemCount} / ${report.totalItems}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (report.simulationModified) {
+                                Text("⚠ 本場含重錄或裝置中斷調整，模擬條件與標準考試略有差異", style = MaterialTheme.typography.bodySmall, color = EvalAmber)
+                            }
+                            if (retryableCount >= 2) {
+                                Button(onClick = onRetryAll, modifier = Modifier.fillMaxWidth()) {
+                                    Text("全部重新評分")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    if (report.sufficientEvidence && report.dimensions != null) {
+                        val d = report.dimensions
+                        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("主評量核心：可觀察文字維度表現", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("• 詞彙多樣性：${"%.1f".format(d.lexicalAvg)} / 5.0")
+                                Text("• 文法準確度：${"%.1f".format(d.grammarAvg)} / 5.0")
+                                Text("• 切題與組織：${"%.1f".format(d.coherenceAvg)} / 5.0")
+                                if (d.citedQuotes.isNotEmpty()) {
+                                    Text("引用原話證據：", fontWeight = FontWeight.SemiBold)
+                                    d.citedQuotes.forEach { q -> Text("「$q」", style = MaterialTheme.typography.bodySmall) }
+                                }
+                                if (report.nonOfficialTextInterval != null) {
+                                    HorizontalDivider()
+                                    Surface(color = EvalAmberBg, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+                                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(report.nonOfficialTextInterval, fontWeight = FontWeight.Bold, color = EvalAmber)
+                                            Text(report.intervalCaveatZh, style = MaterialTheme.typography.bodySmall, color = EvalAmber)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Card(colors = CardDefaults.cardColors(containerColor = EvalAmberBg), modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                report.insufficiencyReasonZh ?: "有效自由表達證據不足，不產出總體維度評級與參考級分區間。",
+                                color = EvalAmber,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
                     }
                 }
             }
 
             items(report.turnRows, key = { it.attemptId }) { row ->
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                var rubricExpanded by remember(row.attemptId) { mutableStateOf(false) }
+                OutlinedCard(modifier = Modifier.fillMaxWidth().testTag("exam_report_row_${row.itemIndex}")) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("第 ${row.itemIndex + 1} 題 · ${row.taskKind.name}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            AssistChip(onClick = {}, label = { Text(row.reportStatus.name) })
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                if (report.examType == ExamType.TOEIC) {
+                                    "Q${row.itemIndex + 1} ${ToeicRubric.taskTypeNameZh(row.taskKind)}"
+                                } else {
+                                    "第 ${row.itemIndex + 1} 題 · ${ToeicRubric.taskTypeNameZh(row.taskKind)}"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AssistChip(onClick = {}, label = { Text(ToeicRubric.reportStatusLabelZh(row.reportStatus)) })
                         }
-                        if (row.audioFilePresent) {
-                            TextButton(onClick = { onTogglePlay(row) }, contentPadding = PaddingValues(0.dp)) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                Text(if (playingAttemptId == row.attemptId) "停止回聽" else "回聽我的錄音 (${row.recordedDurationMs / 1000}s)")
+
+                        if (row.toeicEval != null) {
+                            Text(
+                                "${row.toeicEval.score} / ${ToeicRubric.maxScoreFor(row.taskKind)}",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else if (row.taskKind == ExamTaskKind.TOEIC_READ_ALOUD && row.reportStatus == ExamReportStatus.VALID_RESPONSE) {
+                            when {
+                                row.werUnassessable -> Text(
+                                    "朗讀無法判定（轉錄為空或雜訊）",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                row.werDiffRate != null -> {
+                                    val pct = ((1.0 - row.werDiffRate).coerceAtLeast(0.0) * 100.0).roundToInt()
+                                    Text(
+                                        "唸對約 $pct%（不計分）",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
-                        } else {
-                            Text("無本地錄音", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (row.taskKind == ExamTaskKind.TOEFL_LISTEN_REPEAT) {
+                        } else if (row.taskKind == ExamTaskKind.TOEFL_LISTEN_REPEAT) {
                             Text(
                                 if (row.werUnassessable) "Listen & Repeat：無法判定（轉錄為空或雜訊）"
                                 else "ASR 逐字稿與題句差異率：${((row.werDiffRate ?: 0.0) * 100).toInt()}%",
@@ -474,11 +625,94 @@ private fun ExamReportScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
+
+                        if (row.promptText.isNotBlank()) {
+                            Text("題目：${row.promptText}", style = MaterialTheme.typography.bodySmall)
+                        }
                         if (!row.transcriptText.isNullOrBlank()) {
                             Text("逐字稿：${row.transcriptText}", style = MaterialTheme.typography.bodySmall)
                         }
-                        if (row.evalDetail != null && row.evalDetail.improvedSample.isNotBlank()) {
-                            Text("進階表達參考：${row.evalDetail.improvedSample}", style = MaterialTheme.typography.bodySmall, color = EvalGreen)
+
+                        if (row.toeicEval != null) {
+                            Text("為什麼是這個分數：${row.toeicEval.reasonZh}", style = MaterialTheme.typography.bodySmall)
+                            Text("怎麼拿更高分：${row.toeicEval.nextLevelZh}", style = MaterialTheme.typography.bodySmall)
+                            if (row.toeicEval.improvedSample.isNotBlank()) {
+                                Text(
+                                    "把你的回答改得更好：${row.toeicEval.improvedSample}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = EvalGreen
+                                )
+                            }
+                        } else if (row.evalDetail != null) {
+                            if (row.evalDetail.topImprovementZh.isNotBlank()) {
+                                Text("改進建議：${row.evalDetail.topImprovementZh}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (row.evalDetail.improvedSample.isNotBlank()) {
+                                Text("進階表達參考：${row.evalDetail.improvedSample}", style = MaterialTheme.typography.bodySmall, color = EvalGreen)
+                            }
+                        }
+
+                        if (row.reportStatus == ExamReportStatus.TRANSCRIPTION_FAILED) {
+                            if (row.missingAudioAndTranscript) {
+                                Text("錄音已不在，無法評分", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            } else {
+                                Text(
+                                    row.lastError ?: "評分失敗，請再試一次",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+
+                        if (row.canRetry) {
+                            OutlinedButton(
+                                onClick = { onRetryTurn(row.attemptId) },
+                                modifier = Modifier.testTag("retry_turn_${row.itemIndex}")
+                            ) {
+                                Text("重新評分")
+                            }
+                        }
+
+                        if (row.audioFilePresent) {
+                            TextButton(onClick = { onTogglePlay(row) }, contentPadding = PaddingValues(0.dp)) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                Text(if (playingAttemptId == row.attemptId) "停止回聽" else "回聽我的錄音 (${row.recordedDurationMs / 1000}s)")
+                            }
+                        } else if (!row.missingAudioAndTranscript) {
+                            Text("無本地錄音", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        val rubricLevels = ToeicRubric.levelsFor(row.taskKind)
+                        if (report.examType == ExamType.TOEIC && rubricLevels.isNotEmpty()) {
+                            TextButton(
+                                onClick = { rubricExpanded = !rubricExpanded },
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.testTag("rubric_toggle_${row.itemIndex}")
+                            ) {
+                                Text(if (rubricExpanded) "收合評分標準" else "評分標準")
+                            }
+                            if (rubricExpanded) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    rubricLevels.forEach { lvl ->
+                                        val isCurrent = row.toeicEval?.score == lvl.score
+                                        Surface(
+                                            color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                "${if (isCurrent) "▶ " else ""}${lvl.score} 分：${lvl.zh}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

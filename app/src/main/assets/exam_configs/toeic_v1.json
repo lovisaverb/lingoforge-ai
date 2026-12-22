@@ -45,7 +45,7 @@
       "stimulusHeader": "Q4: Describe a Picture (45s 準備 / 30s 作答)",
       "promptText": "Describe the picture in as much detail as you can.",
       "vectorSceneId": "cafe_counter",
-      "groundTruthNotes": "A café counter scene with an espresso machine, menu board, cash-only sign, pastry display, and a customer ordering from a barista.",
+      "groundTruthNotes": "A café counter with an espresso machine on the left, a pastry display case in the middle, a dark menu board on the wall, and a yellow \"Cash Only\" sign near the counter. No people are visible.",
       "prepSeconds": 45,
       "speakSeconds": 30,
       "audioPlayCount": 1
