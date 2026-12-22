@@ -151,9 +151,24 @@ class AppContainer(val context: Context, dbName: String = "lingoforge_coach.db")
         )
     }
 
+    val examPracticeDir: File
+        get() = File(context.cacheDir, "exam_practice")
+
+    fun clearExamPracticeCache() {
+        runCatching {
+            val dir = examPracticeDir
+            if (dir.exists()) dir.deleteRecursively()
+        }
+    }
+
     val examRecorderGateway = AndroidExamRecorderGateway(context) { attemptId ->
-        val gen = kotlinx.coroutines.runBlocking { store.getGlobalDbGeneration() }
-        File(reconciler.generationDir(gen), "$attemptId.m4a.part")
+        if (attemptId.startsWith(PRACTICE_RECORDING_PREFIX)) {
+            val dir = examPracticeDir.apply { mkdirs() }
+            File(dir, "$attemptId.m4a")
+        } else {
+            val gen = kotlinx.coroutines.runBlocking { store.getGlobalDbGeneration() }
+            File(reconciler.generationDir(gen), "$attemptId.m4a.part")
+        }
     }
 
     val coordinator: AudioSessionCoordinator by lazy {
@@ -220,6 +235,7 @@ class AppContainer(val context: Context, dbName: String = "lingoforge_coach.db")
 
     fun initializeStartupAsync() {
         appScope.launch(Dispatchers.IO) {
+            clearExamPracticeCache()
             reconciler.reconcileOnStartup()
             store.runInTransaction {
                 if (store.listPersonas().isEmpty()) {
@@ -282,6 +298,9 @@ class AppContainer(val context: Context, dbName: String = "lingoforge_coach.db")
                 )
             }
         }
+    }
+    companion object {
+        const val PRACTICE_RECORDING_PREFIX = "practice_"
     }
 }
 

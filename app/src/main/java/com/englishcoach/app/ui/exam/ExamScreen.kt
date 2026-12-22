@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -66,7 +68,7 @@ fun ExamRoute(
             confirmButton = {
                 Button(onClick = { controller.confirmExamConsent() }) {
                     Text(
-                        if (pendingConsent.purpose == ExamConsentPurpose.RETRY_SCORING) "同意並評分" else "同意並開始"
+                        if (pendingConsent.purpose == ExamConsentPurpose.START_EXAM) "同意並開始" else "同意並評分"
                     )
                 }
             },
@@ -81,17 +83,41 @@ fun ExamRoute(
     }
 
     when {
-        state.activeReport != null -> ExamReportScreen(
-            report = state.activeReport!!,
-            statusBanner = state.statusBanner,
-            playingAttemptId = state.playingAttemptId,
-            onTogglePlay = { controller.toggleSelfAudioReplay(it) },
-            onRetryTurn = { controller.retryTurnScoring(it) },
-            onRetryAll = { controller.retryAllFailedScoring() },
-            onClearBanner = { controller.clearBanner() },
-            onBack = { controller.closeReport() },
-            modifier = modifier
-        )
+        state.activeReport != null -> {
+            ExamReportScreen(
+                report = state.activeReport!!,
+                statusBanner = state.statusBanner,
+                playingAttemptId = state.playingAttemptId,
+                playingReferenceIndex = state.playingReferenceIndex,
+                onTogglePlay = { controller.toggleSelfAudioReplay(it) },
+                onPlayReference = { idx, text -> controller.playReferenceAnswer(idx, text) },
+                onOpenPractice = { controller.openPractice(it) },
+                onRetryTurn = { controller.retryTurnScoring(it) },
+                onRetryAll = { controller.retryAllFailedScoring() },
+                onClearBanner = { controller.clearBanner() },
+                onBack = { controller.closeReport() },
+                modifier = modifier
+            )
+            val practice = state.activePractice
+            if (practice != null) {
+                ToeicPracticeBottomSheet(
+                    state = practice,
+                    isPlayingReference = state.playingReferenceIndex == practice.item.index,
+                    isPlayingSelf = state.playingAttemptId != null && state.playingAttemptId == practice.recordingAttemptId,
+                    onToggleReferenceExpanded = { controller.togglePracticeReferenceExpanded() },
+                    onPlayReference = { text -> controller.playReferenceAnswer(practice.item.index, text) },
+                    onStartRecord = {
+                        onRequestMicPermission()
+                        controller.startPracticeRecording()
+                    },
+                    onStopRecord = { controller.stopPracticeRecording() },
+                    onRetryScoring = { controller.retryPracticeScoring() },
+                    onToggleSelfPlay = { controller.togglePracticeSelfAudioReplay() },
+                    onNextItem = { controller.practiceNextItem() },
+                    onDismiss = { controller.closePractice() }
+                )
+            }
+        }
         state.isExamInProgress -> LiveExamRoomScreen(
             state = state,
             onSkipRead = { controller.skipSharedReading() },
@@ -424,7 +450,10 @@ fun ExamReportScreen(
     report: DualTrackExamReport,
     statusBanner: String? = null,
     playingAttemptId: String?,
+    playingReferenceIndex: Int? = null,
     onTogglePlay: (ExamTurnReportRow) -> Unit,
+    onPlayReference: (Int, String) -> Unit = { _, _ -> },
+    onOpenPractice: (ExamTurnReportRow) -> Unit = {},
     onRetryTurn: (String) -> Unit = {},
     onRetryAll: () -> Unit = {},
     onClearBanner: () -> Unit = {},
@@ -594,29 +623,67 @@ fun ExamReportScreen(
                         }
 
                         if (row.toeicEval != null) {
-                            Text(
-                                "${row.toeicEval.score} / ${ToeicRubric.maxScoreFor(row.taskKind)}",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        } else if (row.taskKind == ExamTaskKind.TOEIC_READ_ALOUD && row.reportStatus == ExamReportStatus.VALID_RESPONSE) {
-                            when {
-                                row.werUnassessable -> Text(
-                                    "朗讀無法判定（轉錄為空或雜訊）",
-                                    style = MaterialTheme.typography.bodySmall,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    "${row.toeicEval.score} / ${ToeicRubric.maxScoreFor(row.taskKind)}",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
-                                row.werDiffRate != null -> {
-                                    val pct = ((1.0 - row.werDiffRate).coerceAtLeast(0.0) * 100.0).roundToInt()
+                                if (row.practiceAttemptCount > 0 && row.practiceBestScore != null) {
                                     Text(
-                                        "唸對約 $pct%（不計分）",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        "練習最佳 ${row.practiceBestScore} / ${ToeicRubric.maxScoreFor(row.taskKind)}（${row.practiceAttemptCount} 次）",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.secondary
                                     )
                                 }
                             }
+                        } else if (row.taskKind == ExamTaskKind.TOEIC_READ_ALOUD && row.reportStatus == ExamReportStatus.VALID_RESPONSE) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                when {
+                                    row.werUnassessable -> Text(
+                                        "朗讀無法判定（轉錄為空或雜訊）",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    row.werDiffRate != null -> {
+                                        val pct = ((1.0 - row.werDiffRate).coerceAtLeast(0.0) * 100.0).roundToInt()
+                                        Text(
+                                            "唸對約 $pct%（不計分）",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                if (row.practiceAttemptCount > 0 && row.practiceBestMatchRate != null) {
+                                    val bestPct = (row.practiceBestMatchRate * 100.0).roundToInt()
+                                    Text(
+                                        "練習最佳 $bestPct%（${row.practiceAttemptCount} 次）",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                        } else if (report.examType == ExamType.TOEIC && row.practiceAttemptCount > 0) {
+                            val label = if (row.practiceBestScore != null) {
+                                "練習最佳 ${row.practiceBestScore} / ${ToeicRubric.maxScoreFor(row.taskKind)}（${row.practiceAttemptCount} 次）"
+                            } else if (row.practiceBestMatchRate != null) {
+                                "練習最佳 ${(row.practiceBestMatchRate * 100.0).roundToInt()}%（${row.practiceAttemptCount} 次）"
+                            } else {
+                                "已練習 ${row.practiceAttemptCount} 次"
+                            }
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
                         } else if (row.taskKind == ExamTaskKind.TOEFL_LISTEN_REPEAT) {
                             Text(
                                 if (row.werUnassessable) "Listen & Repeat：無法判定（轉錄為空或雜訊）"
@@ -683,15 +750,64 @@ fun ExamReportScreen(
                         }
 
                         val rubricLevels = ToeicRubric.levelsFor(row.taskKind)
-                        if (report.examType == ExamType.TOEIC && rubricLevels.isNotEmpty()) {
-                            TextButton(
-                                onClick = { rubricExpanded = !rubricExpanded },
-                                contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier.testTag("rubric_toggle_${row.itemIndex}")
-                            ) {
-                                Text(if (rubricExpanded) "收合評分標準" else "評分標準")
+                        if (report.examType == ExamType.TOEIC) {
+                            var refExpanded by remember(row.attemptId) { mutableStateOf(false) }
+                            val sampleText = row.sampleAnswer
+                            if (!sampleText.isNullOrBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    TextButton(
+                                        onClick = { refExpanded = !refExpanded },
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = Modifier.testTag("ref_toggle_${row.itemIndex}")
+                                    ) {
+                                        Text(if (refExpanded) "收合參考答案" else "參考答案")
+                                    }
+                                    TextButton(
+                                        onClick = { onPlayReference(row.itemIndex, sampleText) },
+                                        contentPadding = PaddingValues(0.dp)
+                                    ) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                        Text(if (playingReferenceIndex == row.itemIndex) "停止" else "聽發音")
+                                    }
+                                }
+                                if (refExpanded) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            sampleText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
                             }
-                            if (rubricExpanded) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (rubricLevels.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { rubricExpanded = !rubricExpanded },
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = Modifier.testTag("rubric_toggle_${row.itemIndex}")
+                                    ) {
+                                        Text(if (rubricExpanded) "收合評分標準" else "評分標準")
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { onOpenPractice(row) },
+                                    modifier = Modifier.testTag("practice_button_${row.itemIndex}")
+                                ) {
+                                    Text("再說一次")
+                                }
+                            }
+                            if (rubricExpanded && rubricLevels.isNotEmpty()) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -713,6 +829,228 @@ fun ExamReportScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ToeicPracticeBottomSheet(
+    state: ToeicPracticeState,
+    isPlayingReference: Boolean,
+    isPlayingSelf: Boolean,
+    onToggleReferenceExpanded: () -> Unit,
+    onPlayReference: (String) -> Unit,
+    onStartRecord: () -> Unit,
+    onStopRecord: () -> Unit,
+    onRetryScoring: () -> Unit,
+    onToggleSelfPlay: () -> Unit,
+    onNextItem: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scheduleJson = remember { Json { ignoreUnknownKeys = true } }
+    val scheduleData = remember(state.item.sharedScheduleJson) {
+        state.item.sharedScheduleJson?.let { runCatching { scheduleJson.decodeFromString<ScheduleCardData>(it) }.getOrNull() }
+    }
+    val sampleText = if (state.item.taskKind == ExamTaskKind.TOEIC_READ_ALOUD) {
+        state.item.promptText
+    } else {
+        state.item.sampleAnswer.orEmpty()
+    }
+    var rubricExpanded by remember(state.item.index) { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        modifier = Modifier.testTag("practice_bottom_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "Q${state.item.index + 1} ${ToeicRubric.taskTypeNameZh(state.item.taskKind)} · 練習",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                "先照著說熟，再收起答案用自己的話說。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            StimulusContent(
+                item = state.item,
+                scheduleData = scheduleData,
+                cueCollapsed = false,
+                onToggleCueCollapsed = {}
+            )
+
+            if (sampleText.isNotBlank()) {
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("參考答案", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            TextButton(
+                                onClick = { onPlayReference(sampleText) },
+                                contentPadding = PaddingValues(horizontal = 6.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                Text(if (isPlayingReference) "停止" else "聽發音")
+                            }
+                            TextButton(
+                                onClick = onToggleReferenceExpanded,
+                                contentPadding = PaddingValues(horizontal = 6.dp)
+                            ) {
+                                Text(if (state.referenceExpanded) "收起" else "展開")
+                            }
+                        }
+                        if (state.referenceExpanded) {
+                            Text(sampleText, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+
+            when (state.phase) {
+                PracticePhase.IDLE -> {
+                    Button(
+                        onClick = onStartRecord,
+                        modifier = Modifier.fillMaxWidth().testTag("practice_record_button")
+                    ) {
+                        Text("開始錄音（${state.item.speakSeconds} 秒）")
+                    }
+                }
+                PracticePhase.RECORDING -> {
+                    Button(
+                        onClick = onStopRecord,
+                        colors = ButtonDefaults.buttonColors(containerColor = EvalRed),
+                        modifier = Modifier.fillMaxWidth().testTag("practice_stop_button")
+                    ) {
+                        Text("⏹ 停止錄音（剩餘 ${state.remainingSeconds} 秒）")
+                    }
+                }
+                PracticePhase.TRANSCRIBING -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("轉成文字中…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                PracticePhase.EVALUATING -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("評分中…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                PracticePhase.INTERRUPTED -> {
+                    Text(
+                        state.errorMessage ?: "錄音中斷，請再說一次",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Button(onClick = onStartRecord, modifier = Modifier.fillMaxWidth()) {
+                        Text("再說一次")
+                    }
+                }
+                PracticePhase.ERROR -> {
+                    Text(
+                        state.errorMessage ?: "評分失敗，請再試一次",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = onRetryScoring, modifier = Modifier.weight(1f)) {
+                            Text("再試一次")
+                        }
+                        OutlinedButton(onClick = onStartRecord, modifier = Modifier.weight(1f)) {
+                            Text("重錄")
+                        }
+                    }
+                }
+                PracticePhase.DONE -> {
+                    val comparisonText = if (state.item.taskKind == ExamTaskKind.TOEIC_READ_ALOUD) {
+                        val origStr = state.originalMatchRate?.let { "${(it * 100.0).roundToInt()}%" }
+                            ?: if (state.originalStatus == ExamReportStatus.UNANSWERED) "未作答" else "未評分"
+                        val newStr = state.resultMatchRate?.let { "${(it * 100.0).roundToInt()}%" } ?: "無法判定"
+                        if (state.originalMatchRate != null) "原本 $origStr → 這次 $newStr" else "原本：$origStr · 這次：$newStr"
+                    } else {
+                        val origStr = state.originalScore?.let { "$it / ${state.originalMaxScore}" }
+                        val newStr = "${state.resultScore ?: 0} / ${state.originalMaxScore}"
+                        if (origStr != null) {
+                            "原本 $origStr → 這次 $newStr"
+                        } else if (state.originalStatus == ExamReportStatus.UNANSWERED) {
+                            "原本：未作答 → 這次 $newStr"
+                        } else {
+                            "原本：未評分 → 這次 $newStr"
+                        }
+                    }
+                    ElevatedCard(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                        modifier = Modifier.fillMaxWidth().testTag("practice_result_card")
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(comparisonText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (!state.transcript.isNullOrBlank()) {
+                                Text("逐字稿：${state.transcript}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (state.resultEval != null) {
+                                Text("為什麼是這個分數：${state.resultEval.reasonZh}", style = MaterialTheme.typography.bodySmall)
+                                Text("怎麼拿更高分：${state.resultEval.nextLevelZh}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (!state.audioFilePath.isNullOrBlank()) {
+                                TextButton(onClick = onToggleSelfPlay, contentPadding = PaddingValues(0.dp)) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                    Text(if (isPlayingSelf) "停止回聽" else "回聽這次錄音")
+                                }
+                            }
+                            val rubricLevels = ToeicRubric.levelsFor(state.item.taskKind)
+                            if (rubricLevels.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { rubricExpanded = !rubricExpanded },
+                                    contentPadding = PaddingValues(0.dp)
+                                ) {
+                                    Text(if (rubricExpanded) "收合評分標準" else "評分標準")
+                                }
+                                if (rubricExpanded) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        rubricLevels.forEach { lvl ->
+                                            val isCurrent = state.resultEval?.score == lvl.score
+                                            Surface(
+                                                color = if (isCurrent) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
+                                                shape = MaterialTheme.shapes.small,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    "${if (isCurrent) "▶ " else ""}${lvl.score} 分：${lvl.zh}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onStartRecord, modifier = Modifier.weight(1f)) {
+                            Text("再練一次")
+                        }
+                        Button(onClick = onNextItem, modifier = Modifier.weight(1f)) {
+                            Text("練下一題")
                         }
                     }
                 }

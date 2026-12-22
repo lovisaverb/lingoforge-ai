@@ -14,6 +14,7 @@ class InMemoryTransactionalCoachStore : CoachStore {
     private val chatMessages = linkedMapOf<String, ChatMessage>()
     private val examSessions = linkedMapOf<String, ExamSession>()
     private val examTurns = linkedMapOf<String, ExamTurn>()
+    private val examPracticeAttempts = linkedMapOf<String, ExamPracticeAttempt>()
     private val pendingJobs = linkedMapOf<String, PendingJob>()
     private val mistakeCards = linkedMapOf<String, MistakeCard>()
     private val reviewEvents = linkedMapOf<String, MistakeReviewEvent>()
@@ -29,6 +30,7 @@ class InMemoryTransactionalCoachStore : CoachStore {
         val chatMessages: Map<String, ChatMessage>,
         val examSessions: Map<String, ExamSession>,
         val examTurns: Map<String, ExamTurn>,
+        val examPracticeAttempts: Map<String, ExamPracticeAttempt>,
         val pendingJobs: Map<String, PendingJob>,
         val mistakeCards: Map<String, MistakeCard>,
         val reviewEvents: Map<String, MistakeReviewEvent>,
@@ -45,6 +47,7 @@ class InMemoryTransactionalCoachStore : CoachStore {
         chatMessages = chatMessages.toMap(),
         examSessions = examSessions.toMap(),
         examTurns = examTurns.toMap(),
+        examPracticeAttempts = examPracticeAttempts.toMap(),
         pendingJobs = pendingJobs.toMap(),
         mistakeCards = mistakeCards.toMap(),
         reviewEvents = reviewEvents.toMap(),
@@ -61,6 +64,7 @@ class InMemoryTransactionalCoachStore : CoachStore {
         chatMessages.clear(); chatMessages.putAll(s.chatMessages)
         examSessions.clear(); examSessions.putAll(s.examSessions)
         examTurns.clear(); examTurns.putAll(s.examTurns)
+        examPracticeAttempts.clear(); examPracticeAttempts.putAll(s.examPracticeAttempts)
         pendingJobs.clear(); pendingJobs.putAll(s.pendingJobs)
         mistakeCards.clear(); mistakeCards.putAll(s.mistakeCards)
         reviewEvents.clear(); reviewEvents.putAll(s.reviewEvents)
@@ -135,6 +139,7 @@ class InMemoryTransactionalCoachStore : CoachStore {
         examSessions.remove(uuid)
         val deletedTurnIds = examTurns.values.filter { it.sessionUuid == uuid }.map { it.attemptId }.toSet()
         examTurns.entries.removeIf { it.value.sessionUuid == uuid }
+        examPracticeAttempts.entries.removeIf { it.value.sessionUuid == uuid }
         pendingJobs.entries.forEach { (k, job) ->
             if (job.sessionUuid == uuid || job.attemptId in deletedTurnIds) {
                 pendingJobs[k] = job.copy(canceled = true)
@@ -153,6 +158,13 @@ class InMemoryTransactionalCoachStore : CoachStore {
         pendingJobs.entries.forEach { (k, job) ->
             if (job.attemptId == attemptId) pendingJobs[k] = job.copy(canceled = true)
         }
+    }
+
+    override suspend fun listPracticeAttempts(sessionUuid: String): List<ExamPracticeAttempt> =
+        examPracticeAttempts.values.filter { it.sessionUuid == sessionUuid }.sortedBy { it.createdAtEpochMs }
+
+    override suspend fun insertPracticeAttempt(attempt: ExamPracticeAttempt) {
+        examPracticeAttempts[attempt.id] = attempt
     }
 
     override suspend fun listPendingJobs(): List<PendingJob> = pendingJobs.values.toList()
@@ -252,6 +264,7 @@ class InMemoryTransactionalCoachStore : CoachStore {
         chatMessages.clear()
         examSessions.clear()
         examTurns.clear()
+        examPracticeAttempts.clear()
         reviewEvents.clear()
         mistakeCards.clear()
         voiceInferredPersonas.clear()

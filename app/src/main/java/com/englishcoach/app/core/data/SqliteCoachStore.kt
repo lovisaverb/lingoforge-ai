@@ -214,6 +214,22 @@ class SqliteCoachStore(context: Context, dbName: String = "lingoforge_coach.db")
                             committed_at_ms INTEGER NOT NULL
                         )
                     """.trimIndent())
+
+                    db.execSQL("""
+                        CREATE TABLE IF NOT EXISTS exam_practice_attempts (
+                            id TEXT PRIMARY KEY NOT NULL,
+                            session_uuid TEXT NOT NULL,
+                            item_index INTEGER NOT NULL,
+                            transcript TEXT NOT NULL,
+                            score INTEGER,
+                            max_score INTEGER NOT NULL,
+                            word_match_rate REAL,
+                            eval_json TEXT,
+                            created_at_ms INTEGER NOT NULL,
+                            FOREIGN KEY(session_uuid) REFERENCES exam_sessions(uuid) ON DELETE CASCADE
+                        )
+                    """.trimIndent())
+                    db.execSQL("CREATE INDEX IF NOT EXISTS idx_exam_practice_session ON exam_practice_attempts(session_uuid, item_index)")
                 }
 
                 override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -226,6 +242,23 @@ class SqliteCoachStore(context: Context, dbName: String = "lingoforge_coach.db")
                     }
                     if (oldVersion < 3) {
                         db.execSQL("ALTER TABLE chat_messages ADD COLUMN eval_fail_reason TEXT")
+                    }
+                    if (oldVersion < 4) {
+                        db.execSQL("""
+                            CREATE TABLE IF NOT EXISTS exam_practice_attempts (
+                                id TEXT PRIMARY KEY NOT NULL,
+                                session_uuid TEXT NOT NULL,
+                                item_index INTEGER NOT NULL,
+                                transcript TEXT NOT NULL,
+                                score INTEGER,
+                                max_score INTEGER NOT NULL,
+                                word_match_rate REAL,
+                                eval_json TEXT,
+                                created_at_ms INTEGER NOT NULL,
+                                FOREIGN KEY(session_uuid) REFERENCES exam_sessions(uuid) ON DELETE CASCADE
+                            )
+                        """.trimIndent())
+                        db.execSQL("CREATE INDEX IF NOT EXISTS idx_exam_practice_session ON exam_practice_attempts(session_uuid, item_index)")
                     }
                 }
             })
@@ -724,6 +757,7 @@ class SqliteCoachStore(context: Context, dbName: String = "lingoforge_coach.db")
         withContext(Dispatchers.IO) {
             db.delete("mistake_review_events", null, null)
             db.delete("mistake_cards", null, null)
+            db.delete("exam_practice_attempts", null, null)
             db.delete("exam_turns", null, null)
             db.delete("exam_sessions", null, null)
             db.delete("chat_messages", null, null)
@@ -731,6 +765,49 @@ class SqliteCoachStore(context: Context, dbName: String = "lingoforge_coach.db")
             db.delete("personas", null, null)
             db.delete("app_meta", "meta_key LIKE 'voice_inferred:%'", null)
             cancelAllPendingJobs()
+        }
+    }
+
+    override suspend fun listPracticeAttempts(sessionUuid: String): List<ExamPracticeAttempt> = withContext(Dispatchers.IO) {
+        val out = mutableListOf<ExamPracticeAttempt>()
+        db.query(
+            "SELECT * FROM exam_practice_attempts WHERE session_uuid = ? ORDER BY created_at_ms ASC",
+            arrayOf(sessionUuid)
+        ).use { c ->
+            while (c.moveToNext()) {
+                val scoreIdx = c.getColumnIndexOrThrow("score")
+                val werIdx = c.getColumnIndexOrThrow("word_match_rate")
+                val evalIdx = c.getColumnIndexOrThrow("eval_json")
+                out += ExamPracticeAttempt(
+                    id = c.getString(c.getColumnIndexOrThrow("id")),
+                    sessionUuid = c.getString(c.getColumnIndexOrThrow("session_uuid")),
+                    itemIndex = c.getInt(c.getColumnIndexOrThrow("item_index")),
+                    transcript = c.getString(c.getColumnIndexOrThrow("transcript")),
+                    score = if (c.isNull(scoreIdx)) null else c.getInt(scoreIdx),
+                    maxScore = c.getInt(c.getColumnIndexOrThrow("max_score")),
+                    wordMatchRate = if (c.isNull(werIdx)) null else c.getDouble(werIdx),
+                    evalJson = if (c.isNull(evalIdx)) null else c.getString(evalIdx),
+                    createdAtEpochMs = c.getLong(c.getColumnIndexOrThrow("created_at_ms"))
+                )
+            }
+        }
+        out
+    }
+
+    override suspend fun insertPracticeAttempt(attempt: ExamPracticeAttempt) {
+        withContext(Dispatchers.IO) {
+            val cv = ContentValues().apply {
+                put("id", attempt.id)
+                put("session_uuid", attempt.sessionUuid)
+                put("item_index", attempt.itemIndex)
+                put("transcript", attempt.transcript)
+                if (attempt.score != null) put("score", attempt.score) else putNull("score")
+                put("max_score", attempt.maxScore)
+                if (attempt.wordMatchRate != null) put("word_match_rate", attempt.wordMatchRate) else putNull("word_match_rate")
+                if (attempt.evalJson != null) put("eval_json", attempt.evalJson) else putNull("eval_json")
+                put("created_at_ms", attempt.createdAtEpochMs)
+            }
+            upsertRow("exam_practice_attempts", cv, "id = ?", arrayOf(attempt.id))
         }
     }
 
@@ -917,6 +994,6 @@ class SqliteCoachStore(context: Context, dbName: String = "lingoforge_coach.db")
     }
 
     companion object {
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION = 4
     }
 }

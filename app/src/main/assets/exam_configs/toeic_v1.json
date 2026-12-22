@@ -34,6 +34,7 @@
       "promptText": "Describe the picture in as much detail as you can.",
       "vectorSceneId": "office_meeting",
       "groundTruthNotes": "A modern office conference room with a large table, laptop, presentation chart on a wall display, coffee cups, and colleagues discussing a project.",
+      "sampleAnswer": "This picture shows a meeting in a conference room. Two people are sitting at a large brown table. On the table, there is a laptop, and there are two coffee cups. Behind them, a large screen on the wall shows a bar chart with three colored bars. I think they are discussing sales results or planning a new project.",
       "prepSeconds": 45,
       "speakSeconds": 30,
       "audioPlayCount": 1
@@ -46,6 +47,7 @@
       "promptText": "Describe the picture in as much detail as you can.",
       "vectorSceneId": "cafe_counter",
       "groundTruthNotes": "A café counter with an espresso machine on the left, a pastry display case in the middle, a dark menu board on the wall, and a yellow \"Cash Only\" sign near the counter. No people are visible.",
+      "sampleAnswer": "This is a picture of a café counter. On the left, there is a gray espresso machine, and next to it, I can see a glass case for pastries. There is a dark menu board on the wall. On the right, a yellow sign says \"Cash Only,\" so customers can't pay by card. There are no people in the picture, so the café may have just opened.",
       "prepSeconds": 45,
       "speakSeconds": 30,
       "audioPlayCount": 1
@@ -56,6 +58,7 @@
       "titleZh": "Q5 即時問答 (3s 準備 / 15s 作答)",
       "stimulusHeader": "Q5: Remote Work & Meetings",
       "promptText": "How often do you attend online meetings during a typical workweek?",
+      "sampleAnswer": "I attend online meetings about three times a week. Most of them are short team updates on Monday, Wednesday, and Friday mornings.",
       "prepSeconds": 3,
       "speakSeconds": 15,
       "audioPlayCount": 1
@@ -66,6 +69,7 @@
       "titleZh": "Q6 即時問答 (3s 準備 / 15s 作答)",
       "stimulusHeader": "Q6: Remote Work & Meetings",
       "promptText": "What quiet spot or equipment helps you focus best when joining a video call?",
+      "sampleAnswer": "I focus best in a small meeting room with the door closed. I also use noise-canceling headphones, so I can hear everyone clearly.",
       "prepSeconds": 3,
       "speakSeconds": 15,
       "audioPlayCount": 1
@@ -76,6 +80,7 @@
       "titleZh": "Q7 即時問答 (3s 準備 / 30s 作答)",
       "stimulusHeader": "Q7: Remote Work & Meetings",
       "promptText": "What are the advantages of sending a written agenda before a team meeting begins?",
+      "sampleAnswer": "Sending a written agenda has several advantages. First, everyone knows the topics in advance, so they can prepare questions and bring the right information. Second, it keeps the meeting on track, because people can see what comes next. As a result, meetings are usually shorter and more productive.",
       "prepSeconds": 3,
       "speakSeconds": 30,
       "audioPlayCount": 1
@@ -86,6 +91,7 @@
       "titleZh": "Q8 依圖表回答 (先讀 45s -> 播題 1 次 -> 3s 準備 / 15s 作答)",
       "stimulusHeader": "Quarterly Product Summit Agenda",
       "promptText": "Where is the morning registration taking place, and what time does the keynote start?",
+      "sampleAnswer": "Morning registration is in the West Lobby, and it starts at 8:30. The keynote starts at 9:15 in Hall A.",
       "sharedInfoReadSeconds": 45,
       "sharedScheduleJson": "{\"title\":\"Pacific Tech — Quarterly Product Summit\",\"subtitle\":\"Friday, Nov 14 · Harbor Convention Center\",\"rows\":[{\"time\":\"08:30 - 09:15\",\"item\":\"Check-in & Badge Pickup (West Lobby)\",\"note\":\"Coffee provided\"},{\"time\":\"09:15 - 10:30\",\"item\":\"Keynote: Mobile AI Architecture\",\"note\":\"Hall A · Dr. Elena Chen\"},{\"time\":\"10:45 - 12:00\",\"item\":\"Workshop: Edge Security & Audio\",\"note\":\"Room 204 · Canceled (Moved to 14:00 Room 301)\"},{\"time\":\"12:00 - 13:30\",\"item\":\"Networking Lunch\",\"note\":\"Sky Terrace\"},{\"time\":\"14:00 - 15:30\",\"item\":\"Workshop: Edge Security & Audio (Rescheduled)\",\"note\":\"Room 301 · Mark Lin\"}]}",
       "prepSeconds": 3,
@@ -98,6 +104,7 @@
       "titleZh": "Q9 依圖表回答 (播題 1 次 -> 3s 準備 / 15s 作答)",
       "stimulusHeader": "Quarterly Product Summit Agenda",
       "promptText": "I heard the Edge Security workshop is still in Room 204 at 10:45. Is that right?",
+      "sampleAnswer": "Actually, no. The 10:45 session in Room 204 was canceled. The Edge Security workshop has been moved to 2 p.m. in Room 301.",
       "sharedScheduleJson": "{\"title\":\"Pacific Tech — Quarterly Product Summit\",\"subtitle\":\"Friday, Nov 14 · Harbor Convention Center\",\"rows\":[{\"time\":\"08:30 - 09:15\",\"item\":\"Check-in & Badge Pickup (West Lobby)\",\"note\":\"Coffee provided\"},{\"time\":\"09:15 - 10:30\",\"item\":\"Keynote: Mobile AI Architecture\",\"note\":\"Hall A · Dr. Elena Chen\"},{\"time\":\"10:45 - 12:00\",\"item\":\"Workshop: Edge Security & Audio\",\"note\":\"Room 204 · Canceled (Moved to 14:00 Room 301)\"},{\"time\":\"12:00 - 13:30\",\"item\":\"Networking Lunch\",\"note\":\"Sky Terrace\"},{\"time\":\"14:00 - 15:30\",\"item\":\"Workshop: Edge Security & Audio (Rescheduled)\",\"note\":\"Room 301 · Mark Lin\"}]}",
       "prepSeconds": 3,
       "speakSeconds": 15,
@@ -109,6 +116,7 @@
       "titleZh": "Q10 依圖表回答 (題音播放 2 次 -> 3s 準備 / 30s 作答)",
       "stimulusHeader": "Quarterly Product Summit Agenda",
       "promptText": "Could you tell me all the sessions happening after twelve noon, including their exact times and speakers if listed?",
+      "sampleAnswer": "Sure. There are two sessions after noon. First, there is a networking lunch from 12:00 to 1:30 on the Sky Terrace. No speaker is listed for that. Then, from 2:00 to 3:30, Mark Lin will lead the Edge Security and Audio workshop in Room 301. That workshop was rescheduled from the morning.",
       "sharedScheduleJson": "{\"title\":\"Pacific Tech — Quarterly Product Summit\",\"subtitle\":\"Friday, Nov 14 · Harbor Convention Center\",\"rows\":[{\"time\":\"08:30 - 09:15\",\"item\":\"Check-in & Badge Pickup (West Lobby)\",\"note\":\"Coffee provided\"},{\"time\":\"09:15 - 10:30\",\"item\":\"Keynote: Mobile AI Architecture\",\"note\":\"Hall A · Dr. Elena Chen\"},{\"time\":\"10:45 - 12:00\",\"item\":\"Workshop: Edge Security & Audio\",\"note\":\"Room 204 · Canceled (Moved to 14:00 Room 301)\"},{\"time\":\"12:00 - 13:30\",\"item\":\"Networking Lunch\",\"note\":\"Sky Terrace\"},{\"time\":\"14:00 - 15:30\",\"item\":\"Workshop: Edge Security & Audio (Rescheduled)\",\"note\":\"Room 301 · Mark Lin\"}]}",
       "prepSeconds": 3,
       "speakSeconds": 30,
@@ -120,6 +128,7 @@
       "titleZh": "Q11 職場意見陳述 (45s 準備 / 60s 作答)",
       "stimulusHeader": "Q11: Express an Opinion",
       "promptText": "Some companies allow employees to work fully remotely, while others require at least three days in the office each week. Which policy do you think works better for team collaboration, and why?",
+      "sampleAnswer": "I think requiring at least three days in the office works better for team collaboration. First, it is easier to solve problems when people are in the same room. For example, at my company, a quick talk at someone's desk often takes five minutes, but the same discussion by e-mail can take all day. Second, working face to face helps people build trust, especially new employees who don't know their coworkers yet. Of course, working from home is good for tasks that need quiet focus, and employees can still do that on the other two days. So, I believe a mix with regular office days gives a team the best of both.",
       "prepSeconds": 45,
       "speakSeconds": 60,
       "audioPlayCount": 1

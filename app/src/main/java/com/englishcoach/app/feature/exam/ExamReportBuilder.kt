@@ -47,7 +47,11 @@ data class ExamTurnReportRow(
     val toeicEval: ToeicTurnEvalDetail? = null,
     val lastError: String? = null,
     val canRetry: Boolean = false,
-    val missingAudioAndTranscript: Boolean = false
+    val missingAudioAndTranscript: Boolean = false,
+    val sampleAnswer: String? = null,
+    val practiceAttemptCount: Int = 0,
+    val practiceBestScore: Int? = null,
+    val practiceBestMatchRate: Double? = null
 )
 
 data class DualTrackExamReport(
@@ -78,10 +82,12 @@ object ExamReportBuilder {
         session: ExamSession,
         config: ExamConfig,
         turns: List<ExamTurn>,
-        jobsByAttemptId: Map<String, PendingJob> = emptyMap()
+        jobsByAttemptId: Map<String, PendingJob> = emptyMap(),
+        practiceAttempts: List<ExamPracticeAttempt> = emptyList()
     ): DualTrackExamReport {
         val isToeic = session.examType == ExamType.TOEIC
         val turnsByIndex = turns.groupBy { it.itemIndex }
+        val practiceByIndex = practiceAttempts.groupBy { it.itemIndex }
 
         val rows: List<ExamTurnReportRow> = if (isToeic) {
             config.items.sortedBy { it.index }.map { item ->
@@ -90,6 +96,10 @@ object ExamReportBuilder {
                     .filter { it.audioFilePresent || !it.transcriptText.isNullOrBlank() || it.evalJson != null }
                     .maxByOrNull { it.updatedAtEpochMs }
                     ?: candidates.maxByOrNull { it.updatedAtEpochMs }
+                val sample = if (item.taskKind == ExamTaskKind.TOEIC_READ_ALOUD) item.promptText else item.sampleAnswer
+                val itemPractices = practiceByIndex[item.index].orEmpty()
+                val bestScore = itemPractices.mapNotNull { it.score }.maxOrNull()
+                val bestMatch = itemPractices.mapNotNull { it.wordMatchRate }.maxOrNull()
                 if (chosen == null) {
                     ExamTurnReportRow(
                         attemptId = "unanswered:${session.uuid}:${item.index}",
@@ -103,10 +113,19 @@ object ExamReportBuilder {
                         werDiffRate = null,
                         werUnassessable = false,
                         evalDetail = null,
-                        promptText = item.promptText
+                        promptText = item.promptText,
+                        sampleAnswer = sample,
+                        practiceAttemptCount = itemPractices.size,
+                        practiceBestScore = bestScore,
+                        practiceBestMatchRate = bestMatch
                     )
                 } else {
-                    buildRowFromTurn(chosen, item.promptText, jobsByAttemptId[chosen.attemptId], isToeic = true)
+                    buildRowFromTurn(chosen, item.promptText, jobsByAttemptId[chosen.attemptId], isToeic = true).copy(
+                        sampleAnswer = sample,
+                        practiceAttemptCount = itemPractices.size,
+                        practiceBestScore = bestScore,
+                        practiceBestMatchRate = bestMatch
+                    )
                 }
             }
         } else {

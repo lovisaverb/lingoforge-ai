@@ -363,6 +363,19 @@ data class ExamTurn(
 )
 
 @Serializable
+data class ExamPracticeAttempt(
+    val id: String = newUuid(),
+    val sessionUuid: String,
+    val itemIndex: Int,
+    val transcript: String,
+    val score: Int? = null,
+    val maxScore: Int = 0,
+    val wordMatchRate: Double? = null,
+    val evalJson: String? = null,
+    val createdAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Serializable
 enum class PendingJobStatus {
     QUEUED,
     RUNNING,

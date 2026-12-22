@@ -31,6 +31,9 @@ interface CoachStore {
     suspend fun upsertExamTurn(turn: ExamTurn)
     suspend fun deleteExamTurn(attemptId: String)
 
+    suspend fun listPracticeAttempts(sessionUuid: String): List<ExamPracticeAttempt>
+    suspend fun insertPracticeAttempt(attempt: ExamPracticeAttempt)
+
     suspend fun listPendingJobs(): List<PendingJob>
     suspend fun listDispatchableJobs(): List<PendingJob>
     suspend fun getPendingJob(jobId: String): PendingJob?

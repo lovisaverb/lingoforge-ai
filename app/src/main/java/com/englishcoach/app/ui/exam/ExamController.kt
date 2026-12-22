@@ -43,10 +43,44 @@ internal fun computeExamSelectionState(config: ExamConfig): Pair<List<String>, S
     return config.targetLevels to defaultLevel
 }
 
+internal fun isPracticeAudioEvent(attemptId: String): Boolean =
+    attemptId.startsWith(AppContainer.PRACTICE_RECORDING_PREFIX)
+
 enum class ExamConsentPurpose {
     START_EXAM,
-    RETRY_SCORING
+    RETRY_SCORING,
+    PRACTICE_SCORING
 }
+
+enum class PracticePhase {
+    IDLE,
+    RECORDING,
+    TRANSCRIBING,
+    EVALUATING,
+    DONE,
+    ERROR,
+    INTERRUPTED
+}
+
+data class ToeicPracticeState(
+    val sessionUuid: String,
+    val item: ExamConfigItem,
+    val originalScore: Int?,
+    val originalMaxScore: Int,
+    val originalMatchRate: Double?,
+    val originalStatus: ExamReportStatus,
+    val phase: PracticePhase = PracticePhase.IDLE,
+    val remainingSeconds: Int = item.speakSeconds,
+    val recordingAttemptId: String? = null,
+    val audioFilePath: String? = null,
+    val transcript: String? = null,
+    val transcriptSource: String? = null,
+    val resultScore: Int? = null,
+    val resultMatchRate: Double? = null,
+    val resultEval: ToeicTurnEvalDetail? = null,
+    val errorMessage: String? = null,
+    val referenceExpanded: Boolean = true
+)
 
 data class PendingExamConsent(
     val purpose: ExamConsentPurpose,
@@ -71,7 +105,9 @@ data class ExamUiState(
     val showExitConfirm: Boolean = false,
     val pendingExamConsent: PendingExamConsent? = null,
     val activeReport: DualTrackExamReport? = null,
+    val activePractice: ToeicPracticeState? = null,
     val playingAttemptId: String? = null,
+    val playingReferenceIndex: Int? = null,
     val statusBanner: String? = null
 ) {
     val isExamInProgress: Boolean
@@ -88,10 +124,13 @@ class ExamController(private val container: AppContainer) {
 
     private var reducer: ExamStateReducer? = null
     private var tickJob: Job? = null
+    private var practiceTickJob: Job? = null
+    private var practiceEvalJob: Job? = null
     private var reportPollJob: Job? = null
     private var reportSessionGeneration: Long = 0L
     private var activeRecordingTurn: ExamTurn? = null
     private var lastHapticTriggeredForTurn: String? = null
+    private var practiceHapticSentFor: String? = null
 
     init {
         val initialCfg = runCatching { ExamConfigLoader.loadFromAssets(container.context, ExamType.TOEFL_2026) }.getOrNull()
@@ -240,6 +279,7 @@ class ExamController(private val container: AppContainer) {
             when (pending.purpose) {
                 ExamConsentPurpose.START_EXAM -> startNewExam()
                 ExamConsentPurpose.RETRY_SCORING -> executeRetryTurns(pending.retryAttemptIds)
+                ExamConsentPurpose.PRACTICE_SCORING -> beginPracticeRecordingAuthorized()
             }
         }
     }
@@ -450,21 +490,395 @@ class ExamController(private val container: AppContainer) {
     }
 
     fun closeReport() {
+        closePractice()
         reportPollJob?.cancel()
         reportPollJob = null
         reportSessionGeneration++
         container.examSelfPlayer.stop()
+        container.ttsManager.stopAllPlaybackAndDownloads()
+        container.clearExamPracticeCache()
         _ui.update {
             it.copy(
                 activeReport = null,
                 activeSession = null,
                 activeConfig = null,
+                activePractice = null,
                 flowState = ExamFlowState.Idle,
                 playingAttemptId = null,
+                playingReferenceIndex = null,
                 statusBanner = null
             )
         }
         refreshSessions()
+    }
+
+    fun openPractice(row: ExamTurnReportRow) {
+        val sess = _ui.value.activeSession ?: return
+        val cfg = _ui.value.activeConfig ?: runCatching { ExamConfigLoader.loadFromAssets(container.context, ExamType.TOEIC) }.getOrNull() ?: return
+        val item = cfg.items.firstOrNull { it.index == row.itemIndex } ?: return
+        practiceTickJob?.cancel()
+        practiceEvalJob?.cancel()
+        container.examSelfPlayer.stop()
+        container.ttsManager.stopAllPlaybackAndDownloads()
+        val origMatch = if (row.taskKind == ExamTaskKind.TOEIC_READ_ALOUD && row.werDiffRate != null && !row.werUnassessable) {
+            (1.0 - row.werDiffRate).coerceAtLeast(0.0)
+        } else null
+        _ui.update {
+            it.copy(
+                playingAttemptId = null,
+                playingReferenceIndex = null,
+                activePractice = ToeicPracticeState(
+                    sessionUuid = sess.uuid,
+                    item = item,
+                    originalScore = row.toeicEval?.score,
+                    originalMaxScore = ToeicRubric.maxScoreFor(item.taskKind),
+                    originalMatchRate = origMatch,
+                    originalStatus = row.reportStatus,
+                    phase = PracticePhase.IDLE,
+                    remainingSeconds = item.speakSeconds,
+                    referenceExpanded = true
+                )
+            )
+        }
+    }
+
+    fun closePractice() {
+        practiceTickJob?.cancel()
+        practiceTickJob = null
+        practiceEvalJob?.cancel()
+        practiceEvalJob = null
+        val curRecId = _ui.value.activePractice?.takeIf { it.phase == PracticePhase.RECORDING }?.recordingAttemptId
+        if (!curRecId.isNullOrBlank()) {
+            container.coordinator.dispatch(CoordinatorEvent.StopExamRecording(curRecId))
+        }
+        container.examSelfPlayer.stop()
+        container.ttsManager.stopAllPlaybackAndDownloads()
+        _ui.update { it.copy(activePractice = null, playingAttemptId = null, playingReferenceIndex = null) }
+    }
+
+    fun togglePracticeReferenceExpanded() {
+        _ui.update { cur ->
+            val p = cur.activePractice ?: return@update cur
+            cur.copy(activePractice = p.copy(referenceExpanded = !p.referenceExpanded))
+        }
+    }
+
+    fun playReferenceAnswer(itemIndex: Int, text: String) {
+        if (text.isBlank()) return
+        if (_ui.value.playingReferenceIndex == itemIndex) {
+            container.ttsManager.stopAllPlaybackAndDownloads()
+            _ui.update { it.copy(playingReferenceIndex = null) }
+            return
+        }
+        container.examSelfPlayer.stop()
+        _ui.update { it.copy(playingAttemptId = null, playingReferenceIndex = itemIndex) }
+        container.appScope.launch {
+            val prefs = container.preferences.current()
+            container.ttsManager.speak(
+                text = text,
+                ttsProvider = prefs.defaultTtsProvider,
+                voiceId = "",
+                nativeAccentTag = prefs.defaultNativeAccentTag,
+                speed = prefs.defaultTtsSpeed
+            )
+        }
+    }
+
+    fun togglePracticeSelfAudioReplay() {
+        val path = _ui.value.activePractice?.audioFilePath ?: return
+        val key = _ui.value.activePractice?.recordingAttemptId ?: "practice_play"
+        if (_ui.value.playingAttemptId == key) {
+            container.examSelfPlayer.stop()
+            _ui.update { it.copy(playingAttemptId = null) }
+            return
+        }
+        container.ttsManager.stopAllPlaybackAndDownloads()
+        _ui.update { it.copy(playingReferenceIndex = null, playingAttemptId = key) }
+        container.examSelfPlayer.play(
+            file = File(path),
+            onDone = { _ui.update { it.copy(playingAttemptId = null) } },
+            onError = { err -> _ui.update { it.copy(playingAttemptId = null, statusBanner = err) } }
+        )
+    }
+
+    fun startPracticeRecording() {
+        val p = _ui.value.activePractice ?: return
+        container.appScope.launch {
+            val prefs = container.preferences.current()
+            if (prefs.activeLlmModel.isBlank() || (prefs.examAudioProvider != ProviderId.OPENAI && prefs.examAudioModel.isBlank())) {
+                _ui.update {
+                    it.copy(activePractice = p.copy(phase = PracticePhase.ERROR, errorMessage = MISSING_MODEL_PROMPT_ZH))
+                }
+                return@launch
+            }
+            val trKey = (container.vault.getSlotState(prefs.examAudioProvider) as? CredentialSlotState.Valid)?.apiKey
+            if (trKey == null) {
+                _ui.update {
+                    it.copy(
+                        activePractice = p.copy(
+                            phase = PracticePhase.ERROR,
+                            errorMessage = "考試錄音轉文字需要 ${prefs.examAudioProvider.displayLabel()} 金鑰，請到設定頁儲存"
+                        )
+                    )
+                }
+                return@launch
+            }
+            val evalKey = (container.vault.getSlotState(prefs.activeLlmProvider) as? CredentialSlotState.Valid)?.apiKey
+            if (evalKey == null) {
+                _ui.update {
+                    it.copy(
+                        activePractice = p.copy(
+                            phase = PracticePhase.ERROR,
+                            errorMessage = "考試評分需要 ${prefs.activeLlmProvider.displayLabel()} 金鑰，請到設定頁儲存"
+                        )
+                    )
+                }
+                return@launch
+            }
+            if (!prefs.isDataAuthorized(prefs.examAudioProvider, DataCategory.EXAM_AUDIO) ||
+                !prefs.isDataAuthorized(prefs.activeLlmProvider, DataCategory.EXAM_AUDIO)
+            ) {
+                _ui.update {
+                    it.copy(
+                        pendingExamConsent = PendingExamConsent(
+                            purpose = ExamConsentPurpose.PRACTICE_SCORING,
+                            transcriptionProvider = prefs.examAudioProvider,
+                            evalProvider = prefs.activeLlmProvider
+                        )
+                    )
+                }
+                return@launch
+            }
+            beginPracticeRecordingAuthorized()
+        }
+    }
+
+    private fun beginPracticeRecordingAuthorized() {
+        val p = _ui.value.activePractice ?: return
+        practiceTickJob?.cancel()
+        practiceEvalJob?.cancel()
+        container.examSelfPlayer.stop()
+        container.ttsManager.stopAllPlaybackAndDownloads()
+
+        val prefix = "${AppContainer.PRACTICE_RECORDING_PREFIX}${p.sessionUuid}_${p.item.index}_"
+        // Keep only the latest recording per question
+        runCatching {
+            container.examPracticeDir.listFiles()?.filter { it.name.startsWith(prefix) }?.forEach { it.delete() }
+        }
+        val attemptId = "$prefix${newUuid().take(8)}"
+        val filePath = File(container.examPracticeDir, "$attemptId.m4a").absolutePath
+        practiceHapticSentFor = null
+
+        _ui.update {
+            it.copy(
+                playingAttemptId = null,
+                playingReferenceIndex = null,
+                activePractice = p.copy(
+                    phase = PracticePhase.RECORDING,
+                    remainingSeconds = p.item.speakSeconds,
+                    recordingAttemptId = attemptId,
+                    audioFilePath = filePath,
+                    transcript = null,
+                    transcriptSource = null,
+                    resultScore = null,
+                    resultMatchRate = null,
+                    resultEval = null,
+                    errorMessage = null
+                )
+            )
+        }
+        container.coordinator.dispatch(CoordinatorEvent.StartExamRecording(attemptId))
+        val deadline = container.clock.elapsedRealtimeMs() + p.item.speakSeconds * 1000L
+        practiceTickJob = container.appScope.launch {
+            while (true) {
+                delay(200L)
+                val curP = _ui.value.activePractice ?: break
+                if (curP.phase != PracticePhase.RECORDING || curP.recordingAttemptId != attemptId) break
+                val now = container.clock.elapsedRealtimeMs()
+                val rem = ((deadline - now + 999L) / 1000L).toInt().coerceAtLeast(0)
+                if (rem <= 5 && rem > 0 && practiceHapticSentFor != attemptId) {
+                    practiceHapticSentFor = attemptId
+                    vibrateFiveSecondsWarning()
+                }
+                _ui.update { st ->
+                    if (st.activePractice?.recordingAttemptId == attemptId) {
+                        st.copy(activePractice = st.activePractice.copy(remainingSeconds = rem))
+                    } else st
+                }
+                if (now >= deadline) {
+                    stopPracticeRecording()
+                    break
+                }
+            }
+        }
+    }
+
+    fun stopPracticeRecording() {
+        practiceTickJob?.cancel()
+        val p = _ui.value.activePractice ?: return
+        val attemptId = p.recordingAttemptId ?: return
+        if (p.phase == PracticePhase.RECORDING) {
+            container.coordinator.dispatch(CoordinatorEvent.StopExamRecording(attemptId))
+        }
+    }
+
+    fun retryPracticeScoring() {
+        val p = _ui.value.activePractice ?: return
+        val hasTranscript = p.transcript != null && !p.transcriptSource.isNullOrBlank()
+        runPracticeScoring(p, reuseTranscript = hasTranscript)
+    }
+
+    fun practiceNextItem() {
+        val p = _ui.value.activePractice ?: return
+        val report = _ui.value.activeReport ?: return
+        val nextRow = report.turnRows.firstOrNull { it.itemIndex == p.item.index + 1 }
+        if (nextRow != null) {
+            openPractice(nextRow)
+        } else {
+            closePractice()
+        }
+    }
+
+    private fun handlePracticeRecorderStarted(attemptId: String) {
+        _ui.update { st ->
+            val p = st.activePractice ?: return@update st
+            if (p.recordingAttemptId == attemptId && p.phase == PracticePhase.RECORDING) st else st
+        }
+    }
+
+    private fun handlePracticeRecordingSealed(attemptId: String, stopSucceeded: Boolean) {
+        practiceTickJob?.cancel()
+        val p = _ui.value.activePractice ?: return
+        if (p.recordingAttemptId != attemptId) return
+        val f = p.audioFilePath?.let(::File)
+        if (!stopSucceeded || f == null || !f.exists() || f.length() <= 1024L) {
+            _ui.update {
+                it.copy(
+                    activePractice = p.copy(
+                        phase = PracticePhase.INTERRUPTED,
+                        errorMessage = "錄音中斷，請再說一次"
+                    )
+                )
+            }
+            return
+        }
+        runPracticeScoring(p, reuseTranscript = false)
+    }
+
+    private fun handlePracticeInterrupted(attemptId: String) {
+        practiceTickJob?.cancel()
+        _ui.update { st ->
+            val p = st.activePractice ?: return@update st
+            if (p.recordingAttemptId != attemptId) return@update st
+            st.copy(activePractice = p.copy(phase = PracticePhase.INTERRUPTED, errorMessage = "錄音中斷，請再說一次"))
+        }
+    }
+
+    private fun runPracticeScoring(target: ToeicPracticeState, reuseTranscript: Boolean) {
+        practiceEvalJob?.cancel()
+        val attemptId = target.recordingAttemptId ?: return
+        practiceEvalJob = container.appScope.launch {
+            val prefs = container.preferences.current()
+            val trId = prefs.examAudioProvider
+            val evalId = prefs.activeLlmProvider
+            val trKey = (container.vault.getSlotState(trId) as? CredentialSlotState.Valid)?.apiKey
+            val evalKey = (container.vault.getSlotState(evalId) as? CredentialSlotState.Valid)?.apiKey
+            if (trKey == null || evalKey == null) {
+                _ui.update { st ->
+                    val p = st.activePractice ?: return@update st
+                    if (p.recordingAttemptId != attemptId) return@update st
+                    st.copy(activePractice = p.copy(phase = PracticePhase.ERROR, errorMessage = "缺少 API 金鑰，請到設定頁檢查"))
+                }
+                return@launch
+            }
+            _ui.update { st ->
+                val p = st.activePractice ?: return@update st
+                if (p.recordingAttemptId != attemptId) return@update st
+                st.copy(
+                    activePractice = p.copy(
+                        phase = if (reuseTranscript) PracticePhase.EVALUATING else PracticePhase.TRANSCRIBING,
+                        errorMessage = null
+                    )
+                )
+            }
+            val result = evaluateToeicTurnStateless(
+                audioFile = target.audioFilePath?.let(::File),
+                existingTranscript = if (reuseTranscript) target.transcript else null,
+                existingTranscriptSource = if (reuseTranscript) target.transcriptSource else null,
+                item = target.item,
+                logicalKeyPrefix = attemptId,
+                transcriptionProvider = container.providerFor(trId),
+                transcriptionModel = prefs.examAudioModel,
+                transcriptionKey = trKey,
+                evalProvider = container.providerFor(evalId),
+                evalModel = prefs.activeLlmModel,
+                evalKey = evalKey,
+                executor = container.executor,
+                onStageChanged = { stage ->
+                    _ui.update { st ->
+                        val p = st.activePractice ?: return@update st
+                        if (p.recordingAttemptId != attemptId) return@update st
+                        st.copy(
+                            activePractice = p.copy(
+                                phase = if (stage == "evaluating") PracticePhase.EVALUATING else PracticePhase.TRANSCRIBING
+                            )
+                        )
+                    }
+                }
+            )
+            when (result) {
+                is ToeicGradingResult.Success -> {
+                    val saved = ExamPracticeAttempt(
+                        sessionUuid = target.sessionUuid,
+                        itemIndex = target.item.index,
+                        transcript = result.transcript,
+                        score = result.score,
+                        maxScore = result.maxScore,
+                        wordMatchRate = result.wordMatchRate,
+                        evalJson = result.evalJson,
+                        createdAtEpochMs = container.clock.nowEpochMs()
+                    )
+                    container.store.insertPracticeAttempt(saved)
+                    _ui.update { st ->
+                        val p = st.activePractice ?: return@update st
+                        if (p.recordingAttemptId != attemptId) return@update st
+                        st.copy(
+                            activePractice = p.copy(
+                                phase = PracticePhase.DONE,
+                                transcript = result.transcript,
+                                transcriptSource = result.transcriptSource,
+                                resultScore = result.score,
+                                resultMatchRate = result.wordMatchRate,
+                                resultEval = result.toeicEval,
+                                errorMessage = null
+                            )
+                        )
+                    }
+                    val sess = _ui.value.activeSession
+                    val cfg = _ui.value.activeConfig
+                    if (sess != null && cfg != null) {
+                        val updatedReport = loadReport(sess, cfg)
+                        _ui.update { st ->
+                            if (st.activeReport?.sessionUuid == sess.uuid) st.copy(activeReport = updatedReport) else st
+                        }
+                    }
+                }
+                is ToeicGradingResult.Failure -> {
+                    _ui.update { st ->
+                        val p = st.activePractice ?: return@update st
+                        if (p.recordingAttemptId != attemptId) return@update st
+                        st.copy(
+                            activePractice = p.copy(
+                                phase = PracticePhase.ERROR,
+                                transcript = result.transcript ?: p.transcript,
+                                transcriptSource = result.transcriptSource ?: p.transcriptSource,
+                                errorMessage = result.messageZh
+                            )
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun toggleSelfAudioReplay(row: ExamTurnReportRow) {
@@ -497,7 +911,8 @@ class ExamController(private val container: AppContainer) {
     private suspend fun loadReport(sess: ExamSession, cfg: ExamConfig): DualTrackExamReport {
         val turns = container.store.listExamTurns(sess.uuid)
         val jobsMap = container.store.listPendingJobs().associateBy { it.attemptId }
-        return ExamReportBuilder.build(sess, cfg, turns, jobsMap)
+        val practice = container.store.listPracticeAttempts(sess.uuid)
+        return ExamReportBuilder.build(sess, cfg, turns, jobsMap, practice)
     }
 
     private fun startReportPolling(sess: ExamSession, cfg: ExamConfig, gen: Long) {
@@ -599,21 +1014,38 @@ class ExamController(private val container: AppContainer) {
     private fun observeAudioEvents() {
         container.appScope.launch {
             container.audioEvents.collect { ev ->
-                val r = reducer ?: return@collect
-                val cfg = _ui.value.activeConfig ?: return@collect
-                val sess = _ui.value.activeSession ?: return@collect
                 when (ev) {
                     is AudioUiEvent.PromptPlaybackDone -> {
+                        if (_ui.value.playingReferenceIndex != null) {
+                            _ui.update { it.copy(playingReferenceIndex = null) }
+                        }
+                        val r = reducer ?: return@collect
+                        val cfg = _ui.value.activeConfig ?: return@collect
+                        val sess = _ui.value.activeSession ?: return@collect
                         val cur = _ui.value.flowState as? ExamFlowState.PlayingPromptAudio ?: return@collect
                         val next = r.reduce(cur, ExamReducerAction.PromptPlaybackFinished(cur.playIndex))
                         _ui.update { it.copy(flowState = next) }
                         driveCurrentFlowState(next, cfg, sess)
                     }
                     is AudioUiEvent.ExamRecorderStarted -> {
+                        if (isPracticeAudioEvent(ev.attemptId)) {
+                            handlePracticeRecorderStarted(ev.attemptId)
+                            return@collect
+                        }
+                        val r = reducer ?: return@collect
+                        val cfg = _ui.value.activeConfig ?: return@collect
+                        val sess = _ui.value.activeSession ?: return@collect
                         val next = r.reduce(_ui.value.flowState, ExamReducerAction.RecorderStarted(ev.attemptId))
                         _ui.update { it.copy(flowState = next) }
                     }
                     is AudioUiEvent.ExamRecordingSealed -> {
+                        if (isPracticeAudioEvent(ev.attemptId)) {
+                            handlePracticeRecordingSealed(ev.attemptId, ev.stopSucceeded)
+                            return@collect
+                        }
+                        val r = reducer ?: return@collect
+                        val cfg = _ui.value.activeConfig ?: return@collect
+                        val sess = _ui.value.activeSession ?: return@collect
                         val turn = activeRecordingTurn
                         if (turn != null && turn.attemptId == ev.attemptId) {
                             container.reconciler.finalizeAndDispatch(turn, ev.stopSucceeded)
@@ -624,6 +1056,13 @@ class ExamController(private val container: AppContainer) {
                         driveCurrentFlowState(next, cfg, sess)
                     }
                     is AudioUiEvent.ExamDeviceInterrupted -> {
+                        if (isPracticeAudioEvent(ev.attemptId)) {
+                            handlePracticeInterrupted(ev.attemptId)
+                            return@collect
+                        }
+                        val r = reducer ?: return@collect
+                        val cfg = _ui.value.activeConfig ?: return@collect
+                        val sess = _ui.value.activeSession ?: return@collect
                         val turn = activeRecordingTurn
                         if (turn != null && turn.attemptId == ev.attemptId) {
                             container.reconciler.markInterrupted(turn, ev.reason, deviceInterruption = true)

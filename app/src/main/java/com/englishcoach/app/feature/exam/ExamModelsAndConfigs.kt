@@ -29,6 +29,7 @@ data class ExamConfigItem(
     val stimulusHeader: String = "",
     val promptText: String,
     val referenceText: String? = null,
+    val sampleAnswer: String? = null,
     val cueCardBullets: List<String> = emptyList(),
     val fallbackFollowUpPrompts: List<String> = emptyList(),
     val vectorSceneId: String? = null,
