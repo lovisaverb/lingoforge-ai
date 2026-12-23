@@ -461,6 +461,11 @@ fun ExamReportScreen(
     modifier: Modifier = Modifier
 ) {
     val retryableCount = report.turnRows.count { it.canRetry && !it.blankTranscriptWithAudio }
+    val reportTitle = when (report.examType) {
+        ExamType.TOEIC -> "TOEIC 模擬考成績單"
+        ExamType.TOEFL_2026 -> "TOEFL 模擬考成績單"
+        ExamType.IELTS -> "IELTS 模擬考成績單"
+    }
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -468,7 +473,7 @@ fun ExamReportScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
                 },
-                title = { Text("模擬考成績單 (${report.examType.displayNameZh})") }
+                title = { Text(reportTitle) }
             )
         }
     ) { padding ->
@@ -497,10 +502,13 @@ fun ExamReportScreen(
                     ElevatedCard(modifier = Modifier.fillMaxWidth().testTag("toeic_summary_card")) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                "Q3–Q11 得分：${s.earnedScore} / ${s.maxScore}",
+                                "${s.headingLabel}：${s.earnedScore} / ${s.maxScore}",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
+                            s.subtotals.forEach { sub ->
+                                Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             Text("完成作答題數：${report.answeredItemsCount} / ${report.totalItems} 題")
                             Text("練習設定目標：${report.targetLevelLabel}", style = MaterialTheme.typography.bodySmall)
                             if (report.pendingItemCount > 0) {
@@ -513,6 +521,9 @@ fun ExamReportScreen(
                             if (s.pendingCount > 0) {
                                 Text("還有 ${s.pendingCount} 題評分中", style = MaterialTheme.typography.bodySmall)
                             }
+                            if (s.legacyCount > 0) {
+                                Text("${s.legacyCount} 題待重新評分（舊標準）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             if (s.failedCount > 0) {
                                 Text("${s.failedCount} 題評分失敗", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             }
@@ -524,17 +535,9 @@ fun ExamReportScreen(
                                         Text(report.intervalCaveatZh, style = MaterialTheme.typography.bodySmall, color = EvalAmber)
                                     }
                                 }
-                            } else if (s.pendingCount > 0 || report.pendingItemCount > 0) {
-                                if (s.scoredCount >= 5) {
-                                    Text(
-                                        "全部評完才估計總分",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            } else {
+                            } else if (s.minThresholdHintZh != null) {
                                 Text(
-                                    "已評分 ${s.scoredCount} 題，滿 5 題才估計總分",
+                                    s.minThresholdHintZh,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -619,7 +622,7 @@ fun ExamReportScreen(
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                if (report.examType == ExamType.TOEIC) {
+                                if (report.examType == ExamType.TOEIC || report.examType == ExamType.TOEFL_2026) {
                                     "Q${row.itemIndex + 1} ${ToeicRubric.taskTypeNameZh(row.taskKind)}"
                                 } else {
                                     "第 ${row.itemIndex + 1} 題 · ${ToeicRubric.taskTypeNameZh(row.taskKind)}"
@@ -631,10 +634,10 @@ fun ExamReportScreen(
                                 onClick = {},
                                 label = {
                                     Text(
-                                        if (row.blankTranscriptWithAudio && report.examType != ExamType.TOEIC) {
-                                            "沒有聽到內容"
-                                        } else {
-                                            ToeicRubric.reportStatusLabelZh(row.reportStatus)
+                                        when {
+                                            row.isLegacyFormat -> "待重新評分"
+                                            row.blankTranscriptWithAudio && report.examType != ExamType.TOEIC -> "沒有聽到內容"
+                                            else -> ToeicRubric.reportStatusLabelZh(row.reportStatus)
                                         }
                                     )
                                 }
@@ -659,6 +662,17 @@ fun ExamReportScreen(
                                         color = MaterialTheme.colorScheme.secondary
                                     )
                                 }
+                            }
+                            if (row.taskKind == ExamTaskKind.TOEFL_LISTEN_REPEAT) {
+                                Text(
+                                    when {
+                                        row.werUnassessable -> "唸對約：無法判定（轉錄為空或雜訊）"
+                                        row.werDiffRate != null -> "唸對約 ${((1.0 - row.werDiffRate).coerceAtLeast(0.0) * 100.0).roundToInt()}%"
+                                        else -> ""
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         } else if (row.taskKind == ExamTaskKind.TOEIC_READ_ALOUD && row.reportStatus == ExamReportStatus.VALID_RESPONSE) {
                             Row(
@@ -690,7 +704,7 @@ fun ExamReportScreen(
                                     )
                                 }
                             }
-                        } else if (report.examType == ExamType.TOEIC && row.practiceAttemptCount > 0) {
+                        } else if ((report.examType == ExamType.TOEIC || report.examType == ExamType.TOEFL_2026) && row.practiceAttemptCount > 0) {
                             val label = if (row.practiceBestScore != null) {
                                 "練習最佳 ${row.practiceBestScore} / ${ToeicRubric.maxScoreFor(row.taskKind)}（${row.practiceAttemptCount} 次）"
                             } else if (row.practiceBestMatchRate != null) {
@@ -703,10 +717,10 @@ fun ExamReportScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.secondary
                             )
-                        } else if (row.taskKind == ExamTaskKind.TOEFL_LISTEN_REPEAT) {
+                        } else if (row.taskKind == ExamTaskKind.TOEFL_LISTEN_REPEAT && (row.werDiffRate != null || row.werUnassessable)) {
                             Text(
-                                if (row.werUnassessable) "Listen & Repeat：無法判定（轉錄為空或雜訊）"
-                                else "ASR 逐字稿與題句差異率：${((row.werDiffRate ?: 0.0) * 100).toInt()}%",
+                                if (row.werUnassessable) "唸對約：無法判定（轉錄為空或雜訊）"
+                                else "唸對約 ${((1.0 - (row.werDiffRate ?: 0.0)).coerceAtLeast(0.0) * 100.0).roundToInt()}%",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -738,7 +752,13 @@ fun ExamReportScreen(
                             }
                         }
 
-                        if (row.isAutoRetrying) {
+                        if (row.isLegacyFormat) {
+                            Text(
+                                "這題是用舊標準評的，按重新評分就會有分數",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (row.isAutoRetrying) {
                             Text(
                                 "${row.lastError ?: "評分暫時失敗"}，稍後自動重試",
                                 style = MaterialTheme.typography.bodySmall,
@@ -782,7 +802,7 @@ fun ExamReportScreen(
                         }
 
                         val rubricLevels = ToeicRubric.levelsFor(row.taskKind)
-                        if (report.examType == ExamType.TOEIC) {
+                        if (report.examType == ExamType.TOEIC || report.examType == ExamType.TOEFL_2026) {
                             var refExpanded by remember(row.attemptId) { mutableStateOf(false) }
                             val sampleText = row.sampleAnswer
                             if (!sampleText.isNullOrBlank()) {
@@ -889,10 +909,10 @@ fun ToeicPracticeBottomSheet(
     val scheduleData = remember(state.item.sharedScheduleJson) {
         state.item.sharedScheduleJson?.let { runCatching { scheduleJson.decodeFromString<ScheduleCardData>(it) }.getOrNull() }
     }
-    val sampleText = if (state.item.taskKind == ExamTaskKind.TOEIC_READ_ALOUD) {
-        state.item.promptText
-    } else {
-        state.item.sampleAnswer.orEmpty()
+    val sampleText = when (state.item.taskKind) {
+        ExamTaskKind.TOEIC_READ_ALOUD -> state.item.promptText
+        ExamTaskKind.TOEFL_LISTEN_REPEAT -> state.item.referenceText ?: state.item.promptText
+        else -> state.item.sampleAnswer.orEmpty()
     }
     var rubricExpanded by remember(state.item.index) { mutableStateOf(false) }
 
@@ -915,7 +935,11 @@ fun ToeicPracticeBottomSheet(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                "先照著說熟，再收起答案用自己的話說。",
+                if (state.item.taskKind == ExamTaskKind.TOEFL_LISTEN_REPEAT) {
+                    "先聽一遍，再憑記憶說出來。"
+                } else {
+                    "先照著說熟，再收起答案用自己的話說。"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

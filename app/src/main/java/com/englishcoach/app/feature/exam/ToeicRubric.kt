@@ -106,8 +106,76 @@ object ToeicRubric {
         )
     )
 
+    private val toeflListenRepeatLevels = listOf(
+        ToeicRubricLevel(
+            5,
+            "Exact repetition of the original sentence.",
+            "跟原句完全一樣"
+        ),
+        ToeicRubricLevel(
+            4,
+            "Captures the meaning but is not exact: one or two function words missing or changed, one content word missing in a long sentence or replaced with a related word, a tense or number marker wrong, or two words swapped.",
+            "意思有保留，只有小差異，例如漏一兩個虛詞、時態或單複數不同"
+        ),
+        ToeicRubricLevel(
+            3,
+            "A full sentence with most content words, but the original meaning is not accurately captured; several function words or one or more content words missing or changed.",
+            "句子完整、多數關鍵字都有，但意思跟原句不完全相同"
+        ),
+        ToeicRubricLevel(
+            2,
+            "A large part is missing or highly inaccurate; meaning is fragmentary, not a self-standing sentence.",
+            "漏掉一大段，意思不完整，不成一個句子"
+        ),
+        ToeicRubricLevel(
+            1,
+            "Only a few words; most of the sentence is missing.",
+            "只說出幾個字"
+        ),
+        ToeicRubricLevel(
+            0,
+            "No response, no English, or unrelated to the original.",
+            "沒有作答、沒有英文，或完全無關"
+        )
+    )
+
+    private val toeflInterviewLevels = listOf(
+        ToeicRubricLevel(
+            5,
+            "Fully addresses the question; on topic and well elaborated; a range of accurate grammar and vocabulary expresses precise meanings.",
+            "完整回答，說明充分；文法和字彙多樣又準確"
+        ),
+        ToeicRubricLevel(
+            4,
+            "Addresses the question; on topic and elaborated, but may lack effective connectors between sentences; grammar and vocabulary are adequate for general meanings most of the time.",
+            "有回答也有說明，但句子之間的連接稍弱；文法和字彙大致夠用"
+        ),
+        ToeicRubricLevel(
+            3,
+            "Generally on topic, but limited elaboration; limited range and accuracy of grammar and vocabulary noticeably restrict clarity.",
+            "大致切題，但說明有限；文法和字彙的限制讓意思不夠清楚"
+        ),
+        ToeicRubricLevel(
+            2,
+            "Minimally connected to the question; little or no relevant elaboration, or mostly language from the question; very limited grammar and vocabulary.",
+            "跟題目只有一點關係，幾乎沒有說明，或多半在重複題目"
+        ),
+        ToeicRubricLevel(
+            1,
+            "Only vaguely connected to the question; mainly isolated words or phrases.",
+            "跟題目關係很模糊，只有零散單字或片語"
+        ),
+        ToeicRubricLevel(
+            0,
+            "No response, no English, or unrelated (including only \"I don't know\").",
+            "沒有作答、沒有英文、完全無關，或只說「I don't know」"
+        )
+    )
+
     fun maxScoreFor(taskKind: ExamTaskKind): Int = when (taskKind) {
-        ExamTaskKind.TOEIC_OPINION -> 5
+        ExamTaskKind.TOEIC_OPINION,
+        ExamTaskKind.TOEFL_LISTEN_REPEAT,
+        ExamTaskKind.TOEFL_INTERVIEW -> 5
         ExamTaskKind.TOEIC_PICTURE_DESC,
         ExamTaskKind.TOEIC_RESPOND_QUESTIONS,
         ExamTaskKind.TOEIC_INFO_RESPOND -> 3
@@ -119,6 +187,8 @@ object ToeicRubric {
         ExamTaskKind.TOEIC_RESPOND_QUESTIONS,
         ExamTaskKind.TOEIC_INFO_RESPOND -> respondLevels
         ExamTaskKind.TOEIC_OPINION -> opinionLevels
+        ExamTaskKind.TOEFL_LISTEN_REPEAT -> toeflListenRepeatLevels
+        ExamTaskKind.TOEFL_INTERVIEW -> toeflInterviewLevels
         else -> emptyList()
     }
 
@@ -131,7 +201,7 @@ object ToeicRubric {
         ExamTaskKind.TOEIC_RESPOND_QUESTIONS -> "即時問答"
         ExamTaskKind.TOEIC_INFO_RESPOND -> "依圖表回答"
         ExamTaskKind.TOEIC_OPINION -> "陳述意見"
-        ExamTaskKind.TOEFL_LISTEN_REPEAT -> "聽力複誦"
+        ExamTaskKind.TOEFL_LISTEN_REPEAT -> "聽後複誦"
         ExamTaskKind.TOEFL_INTERVIEW -> "訪談問答"
         ExamTaskKind.IELTS_PART1 -> "Part 1 日常問答"
         ExamTaskKind.IELTS_PART2_LONG_TURN -> "Part 2 個人獨白"
@@ -176,7 +246,7 @@ object ToeicRubric {
     ): Result<ToeicTurnEvalDetail> {
         val maxScore = maxScoreFor(taskKind)
         if (maxScore <= 0) {
-            return Result.failure(IllegalArgumentException("此題型不支援 TOEIC 級分"))
+            return Result.failure(IllegalArgumentException("此題型不支援單一級分"))
         }
         val cleaned = extractJsonObject(rawJson)
         val parsed = runCatching { strictJson.decodeFromString<ToeicTurnEvalDetail>(cleaned) }.getOrElse {
@@ -196,6 +266,13 @@ object ToeicRubric {
                 improvedSample = parsed.improvedSample.trim()
             )
         )
+    }
+
+    fun isLegacyFormatEval(rawJson: String): Boolean {
+        val cleaned = extractJsonObject(rawJson)
+        return cleaned.contains("\"lexicalDiversity\"") ||
+            cleaned.contains("\"grammarAccuracy\"") ||
+            cleaned.contains("\"coherenceRelevance\"")
     }
 
     fun parseAndValidateExamEval(

@@ -181,7 +181,7 @@ class Plan0019ScoringFollowupsTest {
             override suspend fun generateRawStructured(request: LlmRequest, apiKey: String): LlmResult<String> {
                 evalCalls++
                 return LlmResult.Ok(
-                    """{"lexicalDiversity":3,"grammarAccuracy":4,"coherenceRelevance":4,"citedEvidence":["Hello"],"topImprovementZh":"ok","improvedSample":"Hello world."}""",
+                    """{"score":4,"reasonZh":"切題且清楚。","nextLevelZh":"可多補充細節。","citedEvidence":["Hello"],"improvedSample":"Hello world."}""",
                     "raw", LlmUsage(), "e-$evalCalls"
                 )
             }
@@ -209,7 +209,7 @@ class Plan0019ScoringFollowupsTest {
 
         // Check report marks blankTranscriptWithAudio = true for old blank turn
         val cfg = ExamConfig(ExamType.TOEFL_2026, "toefl_v1.0", 20, listOf("Band 4.5"), listOf(ExamConfigItem(index = 8, taskKind = ExamTaskKind.TOEFL_INTERVIEW, titleZh = "Q9", promptText = "Prompt")))
-        val oldBlank = store.getExamTurn(tBlank.attemptId)!!.copy(transcriptText = "", audioFilePresent = true, flowState = ExamTurnFlowState.EVALUATED)
+        val oldBlank = store.getExamTurn(tBlank.attemptId)!!.copy(transcriptText = "", audioFilePresent = true, flowState = ExamTurnFlowState.EVALUATED, evalJson = null)
         val blankReport = ExamReportBuilder.build(sess, cfg, listOf(oldBlank))
         assertTrue(blankReport.turnRows.first().blankTranscriptWithAudio)
         assertTrue(blankReport.turnRows.first().canRetry)

@@ -87,6 +87,7 @@
       "titleZh": "Take an Interview (1/4)",
       "stimulusHeader": "Campus & Remote Learning Experience",
       "promptText": "First, could you tell me whether you prefer studying in a busy café or a quiet library, and why?",
+      "sampleAnswer": "I definitely prefer studying in a quiet library. The main reason is that I get distracted easily. In a busy café, people are talking, music is playing, and I end up listening to other people's conversations instead of reading. In a library, I can concentrate for two or three hours without a break, so I finish my work much faster. The other reason is practical. If I need a reference book or a reliable internet connection, it's already there. I do go to cafés sometimes, but only to meet friends or to do something easy, like answering e-mails.",
       "prepSeconds": 0,
       "speakSeconds": 45,
       "audioPlayCount": 1
@@ -97,6 +98,7 @@
       "titleZh": "Take an Interview (2/4)",
       "stimulusHeader": "Campus & Remote Learning Experience",
       "promptText": "How do you usually organize your schedule when several assignments are due in the same week?",
+      "sampleAnswer": "When several assignments are due in the same week, I start by writing down every deadline in my calendar. Then I estimate how long each assignment will take, and I begin with the hardest one, because I have more energy at the start of the week. I also break big projects into smaller steps. For example, I might do the research for an essay on Monday, write a draft on Tuesday, and edit it on Thursday. Finally, I try to leave one evening free, just in case something takes longer than I expected.",
       "prepSeconds": 0,
       "speakSeconds": 45,
       "audioPlayCount": 1
@@ -107,6 +109,7 @@
       "titleZh": "Take an Interview (3/4)",
       "stimulusHeader": "Campus & Remote Learning Experience",
       "promptText": "Compare taking an online course from home with attending an in-person seminar on campus.",
+      "sampleAnswer": "Both options have clear advantages. Taking an online course from home is more flexible. You save commuting time, and you can watch a lecture again if you didn't understand it. However, it's easy to lose focus, and you don't really get to know your classmates. An in-person seminar, on the other hand, is better for discussion. You can ask a question and get an answer right away, and other students' ideas often make you think differently. So I'd choose online courses for basic knowledge, but seminars for subjects that need a lot of discussion.",
       "prepSeconds": 0,
       "speakSeconds": 45,
       "audioPlayCount": 1
@@ -117,6 +120,7 @@
       "titleZh": "Take an Interview (4/4)",
       "stimulusHeader": "Campus & Remote Learning Experience",
       "promptText": "Do you think universities should require every student to join a hands-on internship before graduating? Explain your view.",
+      "sampleAnswer": "I think internships are extremely valuable, but I don't think universities should require every student to do one. On the positive side, an internship teaches things you can't learn in a classroom, such as working with a team and dealing with real customers. It also makes it easier to find a job after graduation. The problem is that not everyone has the same situation. Some students already work part-time to pay their tuition, and others plan to go into research. So instead of a strict requirement, universities should offer internships for credit and help students find good ones.",
       "prepSeconds": 0,
       "speakSeconds": 45,
       "audioPlayCount": 1

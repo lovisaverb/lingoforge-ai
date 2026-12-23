@@ -254,9 +254,9 @@ class Gate3ProviderSecurityBackupAndGradingTest {
         val sess = ExamSession("s-rep", ExamType.TOEFL_2026, "Band 5.0", "toefl_2026_v1.0", 1L, completed = true)
         val turns = listOf(
             // L&R answered, must NOT count toward free-production threshold!
-            ExamTurn("t0", sess.uuid, 0, ExamTaskKind.TOEFL_LISTEN_REPEAT, "{}", ExamTurnFlowState.EVALUATED, 1L, transcriptText = "Welcome.", werDiffRate = 0.0),
-            // Only 1 out of 4 Interview turns answered (< 50% threshold!)
-            ExamTurn("t1", sess.uuid, 1, ExamTaskKind.TOEFL_INTERVIEW, "{}", ExamTurnFlowState.EVALUATED, 1L, transcriptText = "I prefer libraries.", evalJson = """{"lexicalDiversity":4,"grammarAccuracy":4,"coherenceRelevance":4}""")
+            ExamTurn("t0", sess.uuid, 0, ExamTaskKind.TOEFL_LISTEN_REPEAT, "{}", ExamTurnFlowState.EVALUATED, 1L, transcriptText = "Welcome.", werDiffRate = 0.0, evalJson = """{"score":5,"reasonZh":"跟原句完全一樣","nextLevelZh":"保持。"}"""),
+            // Only 1 out of 4 Interview turns answered (< 2 Interview threshold!)
+            ExamTurn("t1", sess.uuid, 1, ExamTaskKind.TOEFL_INTERVIEW, "{}", ExamTurnFlowState.EVALUATED, 1L, transcriptText = "I prefer libraries.", evalJson = """{"score":4,"reasonZh":"切題。","nextLevelZh":"補充細節。"}""")
         )
         val report = ExamReportBuilder.build(sess, config, turns)
         assertFalse(report.sufficientEvidence)

@@ -155,17 +155,32 @@ class ExamController(private val container: AppContainer) {
             val jobsMap = container.store.listPendingJobs().associateBy { it.attemptId }
             val summaries = mutableMapOf<String, String>()
             for (sess in list) {
-                if (sess.examType == ExamType.TOEIC) {
-                    val cfg = runCatching { ExamConfigLoader.loadFromAssets(container.context, ExamType.TOEIC) }.getOrNull()
-                    if (cfg != null) {
-                        val rep = ExamReportBuilder.build(sess, cfg, allTurns[sess.uuid].orEmpty(), jobsMap)
-                        val s = rep.toeicSummary
-                        summaries[sess.uuid] = if (s != null && s.scoredCount > 0) {
-                            "Q3–Q11：${s.earnedScore} / ${s.maxScore}"
-                        } else {
-                            "尚未評分"
+                when (sess.examType) {
+                    ExamType.TOEIC -> {
+                        val cfg = runCatching { ExamConfigLoader.loadFromAssets(container.context, ExamType.TOEIC) }.getOrNull()
+                        if (cfg != null) {
+                            val rep = ExamReportBuilder.build(sess, cfg, allTurns[sess.uuid].orEmpty(), jobsMap)
+                            val s = rep.toeicSummary
+                            summaries[sess.uuid] = if (s != null && s.scoredCount > 0) {
+                                "Q3–Q11：${s.earnedScore} / ${s.maxScore}"
+                            } else {
+                                "尚未評分"
+                            }
                         }
                     }
+                    ExamType.TOEFL_2026 -> {
+                        val cfg = runCatching { ExamConfigLoader.loadFromAssets(container.context, ExamType.TOEFL_2026) }.getOrNull()
+                        if (cfg != null) {
+                            val rep = ExamReportBuilder.build(sess, cfg, allTurns[sess.uuid].orEmpty(), jobsMap)
+                            val s = rep.toeicSummary
+                            summaries[sess.uuid] = if (s != null && s.scoredCount > 0) {
+                                "得分：${s.earnedScore} / ${s.maxScore}"
+                            } else {
+                                "尚未評分"
+                            }
+                        }
+                    }
+                    else -> Unit
                 }
             }
             _ui.update { it.copy(pastSessions = list, pastSessionSummaries = summaries) }
@@ -514,13 +529,15 @@ class ExamController(private val container: AppContainer) {
 
     fun openPractice(row: ExamTurnReportRow) {
         val sess = _ui.value.activeSession ?: return
-        val cfg = _ui.value.activeConfig ?: runCatching { ExamConfigLoader.loadFromAssets(container.context, ExamType.TOEIC) }.getOrNull() ?: return
+        val cfg = _ui.value.activeConfig ?: runCatching { ExamConfigLoader.loadFromAssets(container.context, sess.examType) }.getOrNull() ?: return
         val item = cfg.items.firstOrNull { it.index == row.itemIndex } ?: return
         practiceTickJob?.cancel()
         practiceEvalJob?.cancel()
         container.examSelfPlayer.stop()
         container.ttsManager.stopAllPlaybackAndDownloads()
-        val origMatch = if (row.taskKind == ExamTaskKind.TOEIC_READ_ALOUD && row.werDiffRate != null && !row.werUnassessable) {
+        val origMatch = if ((row.taskKind == ExamTaskKind.TOEIC_READ_ALOUD || row.taskKind == ExamTaskKind.TOEFL_LISTEN_REPEAT) &&
+            row.werDiffRate != null && !row.werUnassessable
+        ) {
             (1.0 - row.werDiffRate).coerceAtLeast(0.0)
         } else null
         _ui.update {
@@ -536,7 +553,7 @@ class ExamController(private val container: AppContainer) {
                     originalStatus = row.reportStatus,
                     phase = PracticePhase.IDLE,
                     remainingSeconds = item.speakSeconds,
-                    referenceExpanded = true
+                    referenceExpanded = item.taskKind != ExamTaskKind.TOEFL_LISTEN_REPEAT
                 )
             )
         }
