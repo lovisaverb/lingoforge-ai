@@ -10,6 +10,7 @@
       "titleZh": "IELTS Part 1 — 日常暖身 (1/3)",
       "stimulusHeader": "Part 1: Home City & Daily Routine",
       "promptText": "Let's talk about where you live. What do you enjoy most about your neighborhood?",
+      "sampleAnswer": "What I enjoy most is how convenient it is. I live close to a night market, so I can find something good to eat at almost any hour. At the same time, there's a riverside park about ten minutes away on foot, and I often go cycling there on weekends. It's a nice balance, really: lively when I want company, but peaceful when I need some fresh air.",
       "prepSeconds": 0,
       "speakSeconds": 35,
       "audioPlayCount": 1
@@ -20,6 +21,7 @@
       "titleZh": "IELTS Part 1 — 日常暖身 (2/3)",
       "stimulusHeader": "Part 1: Technology & Focus",
       "promptText": "How often do you take breaks from digital screens during a typical workday?",
+      "sampleAnswer": "Not as often as I should, to be honest. I try to look away from the screen every hour or so, usually by making a cup of tea or stretching for a few minutes. When I'm busy, though, I can easily work for three hours without noticing. Recently I've started leaving my phone in my bag at lunchtime, and that has made a real difference to my eyes.",
       "prepSeconds": 0,
       "speakSeconds": 35,
       "audioPlayCount": 1
@@ -30,6 +32,7 @@
       "titleZh": "IELTS Part 1 — 日常暖身 (3/3)",
       "stimulusHeader": "Part 1: Public Transport",
       "promptText": "Do people in your city prefer public transportation or private vehicles?",
+      "sampleAnswer": "I'd say it's a mixture. In the city center, most people rely on the metro, because it's clean, cheap, and much faster than sitting in traffic. In the suburbs, however, scooters are far more popular, since buses don't run very often there. Personally, I take the metro on weekdays, but I use a scooter if I'm going somewhere that's hard to reach.",
       "prepSeconds": 0,
       "speakSeconds": 35,
       "audioPlayCount": 1
@@ -46,6 +49,7 @@
         "What challenges you faced while practicing",
         "And explain why this skill has been useful in your daily life."
       ],
+      "sampleAnswer": "I'd like to talk about cooking, which is a skill I picked up about five years ago, when I moved away from home for the first time. Until then, my mother had always cooked for the family, and I could barely fry an egg. After a month of living on instant noodles, I decided that something had to change. I learned mainly from two sources. The first was my mother, who I used to call on video while I was standing in the kitchen. She never gives exact amounts, so she'd say things like \"add a little soy sauce,\" and I had to guess what that meant. The second was online videos, which were much clearer, because I could pause them and repeat each step. It certainly wasn't easy at the beginning. The biggest challenge was timing. I could make one dish, but if I tried to prepare three at once, something was always burnt or cold. I also cut my finger more than once, because I was trying to chop vegetables as quickly as the chefs did in the videos. What helped was making the same few dishes again and again until I didn't need to think about them. As for why it's been useful, there are several reasons. It has saved me a lot of money, and I eat far more healthily than I did before. More importantly, it has become a way of relaxing after work, and of bringing people together. Whenever friends visit, I cook for them, and we end up talking around the table for hours. If I hadn't been forced to learn, I would have missed all of that.",
       "prepSeconds": 60,
       "speakSeconds": 120,
       "audioPlayCount": 1
@@ -56,6 +60,7 @@
       "titleZh": "IELTS Part 2 — 收尾追問",
       "stimulusHeader": "Part 2 Rounding-off Question",
       "promptText": "Would you recommend learning this skill to younger people today?",
+      "sampleAnswer": "Definitely. It's something you'll use every single day, whatever job you end up doing. I'd suggest starting with two or three simple dishes, so that it feels fun rather than stressful. It also teaches young people to plan ahead and take care of themselves.",
       "prepSeconds": 0,
       "speakSeconds": 25,
       "audioPlayCount": 1
@@ -66,6 +71,7 @@
       "titleZh": "IELTS Part 3 — 抽象深入討論 (1/3)",
       "stimulusHeader": "Part 3: Skill Acquisition & Society",
       "promptText": "Why do some practical skills remain valuable even as automation and AI advance rapidly?",
+      "sampleAnswer": "I think it's mainly because machines are good at predictable tasks, whereas real life is rarely predictable. Take plumbing, for instance. Every building is different, so a plumber has to look at the situation, work out what's wrong, and adapt. That would be extremely difficult to automate. There's also a human side to it. People often want to deal with someone they trust, particularly in areas such as nursing or childcare. And finally, practical skills give us a certain independence. If a system breaks down, somebody still has to know how to fix it. So although AI will change many jobs, I suspect it will support skilled workers rather than replace them.",
       "fallbackFollowUpPrompts": [
         "Why do some practical skills remain valuable even as automation and AI advance rapidly?"
       ],
@@ -79,6 +85,7 @@
       "titleZh": "IELTS Part 3 — 抽象深入討論 (2/3)",
       "stimulusHeader": "Part 3: Education vs. Hands-on Training",
       "promptText": "Should schools devote more class hours to practical life skills rather than purely academic subjects?",
+      "sampleAnswer": "To some extent, yes. Many students leave school knowing how to solve equations, but with no idea how to manage a budget or cook a proper meal, and those are things that everyone needs. Having said that, I wouldn't want schools to cut academic subjects too much, because they develop the ability to think critically, and that's much harder to learn on your own. A sensible compromise might be to connect the two. For example, a math class could teach percentages by comparing bank loans. That way, students would see why the theory matters, and schools wouldn't have to choose between one and the other.",
       "fallbackFollowUpPrompts": [
         "Should schools devote more class hours to practical life skills rather than purely academic subjects?"
       ],
@@ -92,6 +99,7 @@
       "titleZh": "IELTS Part 3 — 抽象深入討論 (3/3)",
       "stimulusHeader": "Part 3: Lifelong Learning",
       "promptText": "In what ways does learning new skills later in life benefit both individuals and employers?",
+      "sampleAnswer": "For individuals, the most obvious benefit is that it keeps their options open. Industries change so quickly now that the job you trained for at twenty may not exist when you're fifty. Learning something new also keeps the mind active and builds confidence, especially for people who didn't do well at school. As far as employers are concerned, they gain staff who can adapt, which is usually cheaper than hiring and training new people. Older employees bring years of experience as well, so when they combine that with new skills, they can be incredibly valuable. The main obstacle is time, so I think companies should allow people to study during working hours.",
       "fallbackFollowUpPrompts": [
         "In what ways does learning new skills later in life benefit both individuals and employers?"
       ],

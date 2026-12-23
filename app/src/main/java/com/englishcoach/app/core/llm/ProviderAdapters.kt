@@ -136,6 +136,27 @@ internal fun buildJsonSchemaObject(kind: SchemaKind): JsonObject = when (kind) {
         put("additionalProperties", false)
     }
 
+    SchemaKind.IELTS_TURN_EVAL -> buildJsonObject {
+        put("type", "object")
+        putJsonObject("properties") {
+            putJsonObject("coherence") { put("type", "integer") }
+            putJsonObject("lexical") { put("type", "integer") }
+            putJsonObject("grammar") { put("type", "integer") }
+            putJsonObject("reasonZh") { put("type", "string") }
+            putJsonObject("nextLevelZh") { put("type", "string") }
+            putJsonObject("citedEvidence") {
+                put("type", "array")
+                putJsonObject("items") { put("type", "string") }
+            }
+            putJsonObject("improvedSample") { put("type", "string") }
+        }
+        putJsonArray("required") {
+            add("coherence"); add("lexical"); add("grammar")
+            add("reasonZh"); add("nextLevelZh"); add("citedEvidence"); add("improvedSample")
+        }
+        put("additionalProperties", false)
+    }
+
     else -> buildJsonObject {
         put("type", "object")
         put("additionalProperties", true)
@@ -191,7 +212,8 @@ class GeminiProvider(
                     put("responseMimeType", "application/json")
                     if (request.schemaKind == SchemaKind.ROLEPLAY_TURN ||
                         request.schemaKind == SchemaKind.PROBE_HELLO ||
-                        request.schemaKind == SchemaKind.TOEIC_TURN_EVAL
+                        request.schemaKind == SchemaKind.TOEIC_TURN_EVAL ||
+                        request.schemaKind == SchemaKind.IELTS_TURN_EVAL
                     ) {
                         put("responseJsonSchema", buildJsonSchemaObject(request.schemaKind))
                     }
@@ -476,7 +498,8 @@ class OpenAiCompatProvider(
                     putJsonObject("format") {
                         if (request.schemaKind == SchemaKind.ROLEPLAY_TURN ||
                             request.schemaKind == SchemaKind.PROBE_HELLO ||
-                            request.schemaKind == SchemaKind.TOEIC_TURN_EVAL
+                            request.schemaKind == SchemaKind.TOEIC_TURN_EVAL ||
+                            request.schemaKind == SchemaKind.IELTS_TURN_EVAL
                         ) {
                             put("type", "json_schema")
                             put("name", request.schemaKind.name.lowercase())
@@ -498,7 +521,8 @@ class OpenAiCompatProvider(
                     val useStrictSchema = ProviderCapabilityMatrix.forProvider(providerId).openAiStrictSchema &&
                         (request.schemaKind == SchemaKind.ROLEPLAY_TURN ||
                             request.schemaKind == SchemaKind.PROBE_HELLO ||
-                            request.schemaKind == SchemaKind.TOEIC_TURN_EVAL)
+                            request.schemaKind == SchemaKind.TOEIC_TURN_EVAL ||
+                            request.schemaKind == SchemaKind.IELTS_TURN_EVAL)
                     if (useStrictSchema) {
                         put("type", "json_schema")
                         putJsonObject("json_schema") {
@@ -760,6 +784,10 @@ class FakeLlmProvider(
         if (request.schemaKind == SchemaKind.TOEIC_TURN_EVAL) {
             val toeicJson = """{"score":2,"reasonZh":"已回應題目重點，但細節可以更完整。","nextLevelZh":"加上一個具體原因或例子即可拉高分數。","citedEvidence":[],"improvedSample":"I usually attend about five online meetings each week."}"""
             return LlmResult.Ok(toeicJson, toeicJson, LlmUsage(inputTokens = 60, outputTokens = 40), newUuid())
+        }
+        if (request.schemaKind == SchemaKind.IELTS_TURN_EVAL) {
+            val ieltsJson = """{"coherence":6,"lexical":6,"grammar":6,"reasonZh":"表達連貫且字彙夠用，偶有小錯。","nextLevelZh":"可多用複雜句型與道地片語。","citedEvidence":[],"improvedSample":"I really appreciate how convenient my neighborhood is."}"""
+            return LlmResult.Ok(ieltsJson, ieltsJson, LlmUsage(inputTokens = 60, outputTokens = 40), newUuid())
         }
         val payload = """
             {

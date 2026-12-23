@@ -261,7 +261,6 @@ class Gate3ProviderSecurityBackupAndGradingTest {
         val report = ExamReportBuilder.build(sess, config, turns)
         assertFalse(report.sufficientEvidence)
         assertNull(report.nonOfficialTextInterval)
-        assertNull(report.dimensions)
         assertEquals(2, report.answeredItemsCount)
         assertEquals(1, report.assessableValidCount)
     }

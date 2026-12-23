@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
 
+/** Legacy 3-dim detail kept only for Plan0017 schema check test; no longer used by report UI. */
 @Serializable
 data class ExamTurnEvalDetail(
     val lexicalDiversity: Int, // 1..5 (required, no default)
@@ -13,13 +14,6 @@ data class ExamTurnEvalDetail(
     val citedEvidence: List<String> = emptyList(),
     val topImprovementZh: String = "",
     val improvedSample: String = ""
-)
-
-data class ExamDimensionSummary(
-    val lexicalAvg: Double,
-    val grammarAvg: Double,
-    val coherenceAvg: Double,
-    val citedQuotes: List<String>
 )
 
 data class ToeicScoreSummary(
@@ -50,6 +44,8 @@ data class ExamTurnReportRow(
     val evalDetail: ExamTurnEvalDetail?,
     val promptText: String = "",
     val toeicEval: ToeicTurnEvalDetail? = null,
+    val ieltsEval: IeltsTurnEvalDetail? = null,
+    val cueCardBullets: List<String> = emptyList(),
     val lastError: String? = null,
     val canRetry: Boolean = false,
     val missingAudioAndTranscript: Boolean = false,
@@ -59,6 +55,7 @@ data class ExamTurnReportRow(
     val sampleAnswer: String? = null,
     val practiceAttemptCount: Int = 0,
     val practiceBestScore: Int? = null,
+    val practiceBestBand: Double? = null,
     val practiceBestMatchRate: Double? = null
 )
 
@@ -72,12 +69,12 @@ data class DualTrackExamReport(
     val assessableValidCount: Int,        // 納入文字評量題數 (free-production VALID_RESPONSE only!)
     val sufficientEvidence: Boolean,
     val insufficiencyReasonZh: String?,
-    val dimensions: ExamDimensionSummary?,
     val nonOfficialTextInterval: String?, // Secondary track ONLY when sufficientEvidence == true
     val intervalCaveatZh: String,
     val turnRows: List<ExamTurnReportRow>,
     val simulationModified: Boolean,
     val toeicSummary: ToeicScoreSummary? = null,
+    val ieltsSummary: IeltsScoreSummary? = null,
     val completedItemCount: Int = 0,
     val pendingItemCount: Int = 0,
     val failedItemCount: Int = 0
@@ -95,57 +92,57 @@ object ExamReportBuilder {
     ): DualTrackExamReport {
         val isToeic = session.examType == ExamType.TOEIC
         val isToefl = session.examType == ExamType.TOEFL_2026
-        val isSingleScoreExam = isToeic || isToefl
+        val isIelts = session.examType == ExamType.IELTS
         val turnsByIndex = turns.groupBy { it.itemIndex }
         val practiceByIndex = practiceAttempts.groupBy { it.itemIndex }
 
-        val rows: List<ExamTurnReportRow> = if (isSingleScoreExam) {
-            config.items.sortedBy { it.index }.map { item ->
-                val candidates = turnsByIndex[item.index].orEmpty()
-                val chosen = candidates
-                    .filter { it.audioFilePresent || !it.transcriptText.isNullOrBlank() || it.evalJson != null }
-                    .maxByOrNull { it.updatedAtEpochMs }
-                    ?: candidates.maxByOrNull { it.updatedAtEpochMs }
-                val sample = when (item.taskKind) {
-                    ExamTaskKind.TOEIC_READ_ALOUD -> item.promptText
-                    ExamTaskKind.TOEFL_LISTEN_REPEAT -> item.referenceText ?: item.promptText
-                    else -> item.sampleAnswer
-                }
-                val itemPractices = practiceByIndex[item.index].orEmpty()
-                val bestScore = itemPractices.mapNotNull { it.score }.maxOrNull()
-                val bestMatch = itemPractices.mapNotNull { it.wordMatchRate }.maxOrNull()
-                if (chosen == null) {
-                    ExamTurnReportRow(
-                        attemptId = "unanswered:${session.uuid}:${item.index}",
-                        itemIndex = item.index,
-                        taskKind = item.taskKind,
-                        reportStatus = ExamReportStatus.UNANSWERED,
-                        audioFilePresent = false,
-                        finalAudioPath = null,
-                        recordedDurationMs = 0L,
-                        transcriptText = null,
-                        werDiffRate = null,
-                        werUnassessable = false,
-                        evalDetail = null,
-                        promptText = item.promptText,
-                        sampleAnswer = sample,
-                        practiceAttemptCount = itemPractices.size,
-                        practiceBestScore = bestScore,
-                        practiceBestMatchRate = bestMatch
-                    )
-                } else {
-                    buildRowFromTurn(chosen, item.promptText, jobsByAttemptId[chosen.attemptId], session.examType).copy(
-                        sampleAnswer = sample,
-                        practiceAttemptCount = itemPractices.size,
-                        practiceBestScore = bestScore,
-                        practiceBestMatchRate = bestMatch
-                    )
-                }
+        val rows: List<ExamTurnReportRow> = config.items.sortedBy { it.index }.map { item ->
+            val candidates = turnsByIndex[item.index].orEmpty()
+            val chosen = candidates
+                .filter { it.audioFilePresent || !it.transcriptText.isNullOrBlank() || it.evalJson != null }
+                .maxByOrNull { it.updatedAtEpochMs }
+                ?: candidates.maxByOrNull { it.updatedAtEpochMs }
+            val sample = when (item.taskKind) {
+                ExamTaskKind.TOEIC_READ_ALOUD -> item.promptText
+                ExamTaskKind.TOEFL_LISTEN_REPEAT -> item.referenceText ?: item.promptText
+                else -> item.sampleAnswer
             }
-        } else {
-            turns.sortedBy { it.itemIndex }.map { t ->
-                val itemPrompt = config.items.firstOrNull { it.index == t.itemIndex }?.promptText.orEmpty()
-                buildRowFromTurn(t, itemPrompt, jobsByAttemptId[t.attemptId], session.examType)
+            val itemPractices = practiceByIndex[item.index].orEmpty()
+            val bestScore = if (isIelts) null else itemPractices.mapNotNull { it.score }.maxOrNull()
+            val bestBand = if (isIelts) {
+                itemPractices.mapNotNull { it.score }.maxOrNull()?.let { IeltsRubric.storedIntToBand(it) }
+            } else null
+            val bestMatch = itemPractices.mapNotNull { it.wordMatchRate }.maxOrNull()
+            if (chosen == null) {
+                ExamTurnReportRow(
+                    attemptId = "unanswered:${session.uuid}:${item.index}",
+                    itemIndex = item.index,
+                    taskKind = item.taskKind,
+                    reportStatus = ExamReportStatus.UNANSWERED,
+                    audioFilePresent = false,
+                    finalAudioPath = null,
+                    recordedDurationMs = 0L,
+                    transcriptText = null,
+                    werDiffRate = null,
+                    werUnassessable = false,
+                    evalDetail = null,
+                    promptText = item.promptText,
+                    cueCardBullets = item.cueCardBullets,
+                    sampleAnswer = sample,
+                    practiceAttemptCount = itemPractices.size,
+                    practiceBestScore = bestScore,
+                    practiceBestBand = bestBand,
+                    practiceBestMatchRate = bestMatch
+                )
+            } else {
+                buildRowFromTurn(chosen, item.promptText, jobsByAttemptId[chosen.attemptId], session.examType).copy(
+                    cueCardBullets = item.cueCardBullets,
+                    sampleAnswer = sample,
+                    practiceAttemptCount = itemPractices.size,
+                    practiceBestScore = bestScore,
+                    practiceBestBand = bestBand,
+                    practiceBestMatchRate = bestMatch
+                )
             }
         }
 
@@ -204,7 +201,6 @@ object ExamReportBuilder {
                 assessableValidCount = scoredRows.size,
                 sufficientEvidence = estimatedInterval != null,
                 insufficiencyReasonZh = null,
-                dimensions = null,
                 nonOfficialTextInterval = estimatedInterval,
                 intervalCaveatZh = "非官方估計：只看文字內容，不含發音和語調；ETS 沒有公開換算表，這裡直接按比例換算。",
                 turnRows = rows,
@@ -275,7 +271,6 @@ object ExamReportBuilder {
                 assessableValidCount = ivScored.size,
                 sufficientEvidence = estimatedInterval != null,
                 insufficiencyReasonZh = null,
-                dimensions = null,
                 nonOfficialTextInterval = estimatedInterval,
                 intervalCaveatZh = "非官方估計：只看文字內容，不含發音、語調和流暢度；這裡直接按比例換算，不是 ETS 的換算方式。",
                 turnRows = rows,
@@ -287,39 +282,23 @@ object ExamReportBuilder {
             )
         }
 
-        // Strict metric isolation for TOEFL & IELTS
-        val validFreeProdRows = rows.filter { row ->
-            row.taskKind.isFreeProduction() &&
-                row.reportStatus == ExamReportStatus.VALID_RESPONSE &&
-                !row.transcriptText.isNullOrBlank() &&
-                row.evalDetail != null
+        // IELTS weighted band summary
+        val scoredPairs = rows.mapNotNull { r ->
+            val ev = r.ieltsEval ?: return@mapNotNull null
+            if (r.reportStatus != ExamReportStatus.VALID_RESPONSE) return@mapNotNull null
+            val cfgItem = config.items.firstOrNull { it.index == r.itemIndex } ?: return@mapNotNull null
+            cfgItem to ev
         }
-
-        val requiredFreeTurns = when (session.examType) {
-            ExamType.TOEFL_2026 -> 2 // >= 2/4 Interview questions
-            ExamType.IELTS -> 3      // >= ~50% of free turns (>= 2 parts / >=3 items)
-            ExamType.TOEIC -> 5
-        }
-
-        val sufficient = validFreeProdRows.isNotEmpty() && validFreeProdRows.size >= requiredFreeTurns
-
-        val dimensions = if (sufficient) {
-            val evals = validFreeProdRows.mapNotNull { it.evalDetail }
-            ExamDimensionSummary(
-                lexicalAvg = evals.map { it.lexicalDiversity }.average(),
-                grammarAvg = evals.map { it.grammarAccuracy }.average(),
-                coherenceAvg = evals.map { it.coherenceRelevance }.average(),
-                citedQuotes = evals.flatMap { it.citedEvidence }.distinct().take(6)
-            )
-        } else null
-
-        val nonOfficialInterval = if (sufficient && dimensions != null) {
-            computeNonOfficialTextReference(session.examType, dimensions)
-        } else null
-
-        val insufficiencyReason = if (!sufficient) {
-            "有效自由表達證據不足（納入文字評量僅 ${validFreeProdRows.size}/${freeProdConfigItems.size} 題，未達 50% 最低門檻），不產出總體維度評級與參考級分區間。"
-        } else null
+        val unansweredCount = rows.count { it.reportStatus == ExamReportStatus.UNANSWERED }
+        val ieltsSummary = IeltsRubric.computeWeightedSummary(
+            items = config.items,
+            scored = scoredPairs,
+            totalItems = config.items.size,
+            unansweredCount = unansweredCount,
+            pendingCount = pendingCount,
+            failedCount = failedCount,
+            legacyCount = legacyCount
+        )
 
         return DualTrackExamReport(
             sessionUuid = session.uuid,
@@ -328,14 +307,14 @@ object ExamReportBuilder {
             totalItems = config.items.size,
             answeredItemsCount = answeredCount,
             assessableFreeProdTotal = freeProdConfigItems.size,
-            assessableValidCount = validFreeProdRows.size,
-            sufficientEvidence = sufficient,
-            insufficiencyReasonZh = insufficiencyReason,
-            dimensions = dimensions,
-            nonOfficialTextInterval = nonOfficialInterval,
-            intervalCaveatZh = "僅依文字表現推估之非官方參考區間（未計入發音、重音、語調與聲學流暢度；僅供自主練習對照）。",
+            assessableValidCount = scoredPairs.size,
+            sufficientEvidence = ieltsSummary.estimatedBandInterval != null,
+            insufficiencyReasonZh = ieltsSummary.missingRequirementZh,
+            nonOfficialTextInterval = ieltsSummary.estimatedBandInterval,
+            intervalCaveatZh = "非官方估計：IELTS 官方只給整場級分，沒有單題分數；這裡只看文字，不含發音和流暢度。",
             turnRows = rows,
             simulationModified = session.simulationModified || turns.any { it.simulationModified },
+            ieltsSummary = ieltsSummary,
             completedItemCount = completedCount,
             pendingItemCount = pendingCount,
             failedItemCount = failedCount
@@ -350,16 +329,8 @@ object ExamReportBuilder {
     ): ExamTurnReportRow {
         val isToeic = examType == ExamType.TOEIC
         val isToefl = examType == ExamType.TOEFL_2026
+        val isIelts = examType == ExamType.IELTS
         val isSingleScoreExam = isToeic || isToefl
-
-        val examDetail = if (!isSingleScoreExam && t.taskKind.isFreeProduction()) {
-            t.evalJson?.let { raw ->
-                ToeicRubric.parseAndValidateExamEval(raw, t.transcriptText.orEmpty()).getOrNull()
-                    ?: runCatching { json.decodeFromString<ExamTurnEvalDetail>(raw) }
-                        .getOrNull()
-                        ?.takeIf { it.lexicalDiversity in 1..5 && it.grammarAccuracy in 1..5 && it.coherenceRelevance in 1..5 }
-            }
-        } else null
 
         val toeicEval = if (isSingleScoreExam && ToeicRubric.maxScoreFor(t.taskKind) > 0) {
             t.evalJson?.let { raw ->
@@ -367,9 +338,15 @@ object ExamReportBuilder {
             }
         } else null
 
-        val isLegacyFormat = isToefl &&
+        val ieltsEval = if (isIelts) {
+            t.evalJson?.let { raw ->
+                IeltsRubric.parseAndValidateIeltsEval(raw, t.transcriptText.orEmpty()).getOrNull()
+            }
+        } else null
+
+        val isLegacyFormat = (isToefl || isIelts) &&
             t.flowState.toReportStatus() == ExamReportStatus.VALID_RESPONSE &&
-            toeicEval == null &&
+            (if (isIelts) ieltsEval == null else toeicEval == null) &&
             (t.evalJson != null && ToeicRubric.isLegacyFormatEval(t.evalJson))
 
         val isLegacyListenRepeat = isToefl &&
@@ -391,6 +368,9 @@ object ExamReportBuilder {
             treatAsLegacy -> ExamReportStatus.TRANSCRIPTION_FAILED
             isSingleScoreExam && ToeicRubric.maxScoreFor(t.taskKind) > 0 &&
                 baseStatus == ExamReportStatus.VALID_RESPONSE && toeicEval == null &&
+                !(t.audioFilePresent && t.transcriptText.isNullOrBlank()) ->
+                ExamReportStatus.TRANSCRIPTION_FAILED
+            isIelts && baseStatus == ExamReportStatus.VALID_RESPONSE && ieltsEval == null &&
                 !(t.audioFilePresent && t.transcriptText.isNullOrBlank()) ->
                 ExamReportStatus.TRANSCRIPTION_FAILED
             else -> baseStatus
@@ -436,9 +416,10 @@ object ExamReportBuilder {
             transcriptText = t.transcriptText,
             werDiffRate = t.werDiffRate,
             werUnassessable = t.werUnassessable,
-            evalDetail = examDetail,
+            evalDetail = null,
             promptText = promptText,
             toeicEval = toeicEval,
+            ieltsEval = ieltsEval,
             lastError = lastError,
             canRetry = canRetry,
             missingAudioAndTranscript = missingMedia,
@@ -446,28 +427,5 @@ object ExamReportBuilder {
             blankTranscriptWithAudio = blankTranscriptWithAudio,
             isLegacyFormat = treatAsLegacy
         )
-    }
-
-    private fun computeNonOfficialTextReference(type: ExamType, dim: ExamDimensionSummary): String {
-        val avg = (dim.lexicalAvg + dim.grammarAvg + dim.coherenceAvg) / 3.0 // 1.0..5.0
-        return when (type) {
-            ExamType.TOEFL_2026 -> {
-                val low = (1.0 + (avg - 1.0) * 1.1).coerceIn(1.0, 5.5)
-                val roundedLow = (low * 2.0).roundToInt() / 2.0
-                val high = (roundedLow + 0.5).coerceAtMost(6.0)
-                "僅依文字推估 Band $roundedLow–$high（未計入發音與聲學流暢度）"
-            }
-            ExamType.IELTS -> {
-                val low = (4.5 + (avg - 1.0) * 0.95).coerceIn(4.0, 8.0)
-                val roundedLow = (low * 2.0).roundToInt() / 2.0
-                val high = (roundedLow + 0.5).coerceAtMost(8.5)
-                "僅依文字推估 Band $roundedLow–$high（未計入佔 25% 之發音維度）"
-            }
-            ExamType.TOEIC -> {
-                val low = (60 + ((avg - 1.0) * 30).roundToInt()).coerceIn(50, 180)
-                val high = (low + 20).coerceAtMost(200)
-                "僅依 Q3–Q11 文字推估 $low–$high / 200（未含 Q1–Q2 朗讀與發音表現）"
-            }
-        }
     }
 }

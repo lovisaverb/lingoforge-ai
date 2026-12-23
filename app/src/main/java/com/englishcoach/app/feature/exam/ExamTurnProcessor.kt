@@ -78,7 +78,8 @@ sealed interface ToeicGradingResult {
         val werDiffRate: Double?,
         val werUnassessable: Boolean,
         val toeicEval: ToeicTurnEvalDetail?,
-        val evalJson: String?
+        val evalJson: String?,
+        val ieltsEval: IeltsTurnEvalDetail? = null
     ) : ToeicGradingResult {
         val wordMatchRate: Double?
             get() = if (werUnassessable || werDiffRate == null) null else (1.0 - werDiffRate).coerceAtLeast(0.0)
@@ -98,7 +99,7 @@ internal fun hasEnglishWord(text: String): Boolean = ENGLISH_WORD_REGEX.contains
 
 /**
  * Pure (DB-free) transcribe + score pipeline shared by exam scoring and report practice
- * for single-score exams (TOEIC and TOEFL 2026).
+ * for all three exam types (TOEIC, TOEFL 2026, IELTS).
  */
 suspend fun evaluateExamTurnStateless(
     audioFile: File?,
@@ -113,6 +114,7 @@ suspend fun evaluateExamTurnStateless(
     evalModel: String,
     evalKey: String,
     executor: LlmRequestExecutor,
+    part2ContextPrompt: String? = null,
     onStageChanged: (String) -> Unit = {}
 ): ToeicGradingResult {
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -160,10 +162,95 @@ suspend fun evaluateExamTurnStateless(
         )
     }
 
+    val isIelts = item.taskKind == ExamTaskKind.IELTS_PART1 ||
+        item.taskKind == ExamTaskKind.IELTS_PART2_LONG_TURN ||
+        item.taskKind == ExamTaskKind.IELTS_PART2_ROUNDING ||
+        item.taskKind == ExamTaskKind.IELTS_PART3
     val isListenRepeat = item.taskKind == ExamTaskKind.TOEFL_LISTEN_REPEAT
     val isToeflInterview = item.taskKind == ExamTaskKind.TOEFL_INTERVIEW
     val refSentence = if (isListenRepeat) (item.referenceText ?: item.promptText) else ""
     val lrWer = if (isListenRepeat) WordDiffAligner.computeWer(refSentence, transcript) else null
+
+    if (isIelts) {
+        if (transcript.isBlank() || !hasEnglishWord(transcript)) {
+            val reason = if (transcript.isBlank()) "沒有錄到英文內容" else "沒有說英文"
+            val nextTip = if (transcript.isBlank()) "請在安靜環境靠近麥克風，用英文回答題目。" else "請用英文回答題目。"
+            val local = IeltsTurnEvalDetail(
+                coherence = 0,
+                lexical = 0,
+                grammar = 0,
+                reasonZh = reason,
+                nextLevelZh = nextTip,
+                citedEvidence = emptyList(),
+                improvedSample = ""
+            )
+            return ToeicGradingResult.Success(
+                transcript = if (transcript.isBlank()) "" else transcript,
+                transcriptSource = transcriptSource,
+                score = 0,
+                maxScore = IeltsRubric.STORED_MAX_SCORE,
+                werDiffRate = null,
+                werUnassessable = false,
+                toeicEval = null,
+                evalJson = json.encodeToString(local),
+                ieltsEval = local
+            )
+        }
+        onStageChanged("evaluating")
+        val cueContext = buildString {
+            if (item.cueCardBullets.isNotEmpty()) {
+                append(item.cueCardBullets.joinToString("\n- ", prefix = "- "))
+            }
+            if (item.taskKind == ExamTaskKind.IELTS_PART2_ROUNDING && !part2ContextPrompt.isNullOrBlank()) {
+                if (isNotEmpty()) append("\n")
+                append(part2ContextPrompt)
+            }
+        }
+        val evalReq = LlmRequest(
+            providerId = evalProvider.providerId,
+            modelId = evalModel,
+            systemPolicy = PromptBuilder.ieltsEvaluationSystemPolicy(item.taskKind),
+            userPayload = """
+                PromptQuestion: ${item.promptText}
+                CueCard: $cueContext
+                SpeakingTimeLimitSeconds: ${item.speakSeconds}
+                LearnerTranscript: $transcript
+            """.trimIndent(),
+            schemaKind = SchemaKind.IELTS_TURN_EVAL,
+            logicalOperationKey = "exam_eval:$logicalKeyPrefix",
+            operationType = "IELTS_TURN_EVAL",
+            isBackground = true
+        )
+        var lastErrorMsg = "AI 回傳的評分格式不正確"
+        var lastRetryable = true
+        for (attemptIdx in 0..1) {
+            val req = if (attemptIdx == 0) evalReq else evalReq.copy(
+                logicalOperationKey = "exam_eval_retry:$logicalKeyPrefix:$attemptIdx"
+            )
+            val evalRes = executor.executeWithLedger(evalProvider, req, evalKey)
+            if (evalRes !is LlmResult.Ok) {
+                lastErrorMsg = ExamTurnProcessor.formatExamErrorZh(evalProvider.providerId, evalRes)
+                lastRetryable = ExamTurnProcessor.isRetryableResult(evalRes)
+                break
+            }
+            val parsed = IeltsRubric.parseAndValidateIeltsEval(evalRes.value, transcript)
+            if (parsed.isSuccess) {
+                val detail = parsed.getOrThrow()
+                return ToeicGradingResult.Success(
+                    transcript = transcript,
+                    transcriptSource = transcriptSource,
+                    score = IeltsRubric.bandToStoredInt(detail.overallBand),
+                    maxScore = IeltsRubric.STORED_MAX_SCORE,
+                    werDiffRate = null,
+                    werUnassessable = false,
+                    toeicEval = null,
+                    evalJson = json.encodeToString(detail),
+                    ieltsEval = detail
+                )
+            }
+        }
+        return ToeicGradingResult.Failure(lastErrorMsg, lastRetryable, transcript, transcriptSource)
+    }
 
     val maxScore = ToeicRubric.maxScoreFor(item.taskKind)
     if (transcript.isBlank()) {
@@ -441,160 +528,68 @@ class ExamTurnProcessor(
 
         val snapshotItem = runCatching { json.decodeFromString<ExamConfigItem>(turn.itemSnapshotJson) }.getOrNull()
         val currentExamType = examTypeFor(turn.taskKind)
-        val liveItem = currentExamType?.let { currentConfigProvider(it) }?.items?.firstOrNull { it.index == turn.itemIndex }
-        if (currentExamType == ExamType.TOEIC || currentExamType == ExamType.TOEFL_2026) {
-            val effectiveItem = ExamConfigItem(
-                index = turn.itemIndex,
-                taskKind = turn.taskKind,
-                titleZh = liveItem?.titleZh ?: snapshotItem?.titleZh.orEmpty(),
-                promptText = (liveItem?.promptText ?: snapshotItem?.promptText).orEmpty(),
-                referenceText = liveItem?.referenceText ?: snapshotItem?.referenceText,
-                groundTruthNotes = liveItem?.groundTruthNotes ?: snapshotItem?.groundTruthNotes,
-                sharedScheduleJson = liveItem?.sharedScheduleJson ?: snapshotItem?.sharedScheduleJson,
-                speakSeconds = liveItem?.speakSeconds ?: snapshotItem?.speakSeconds ?: 30
-            )
-            val result = evaluateExamTurnStateless(
-                audioFile = audioFile,
-                existingTranscript = if (canReuseTranscript) turn.transcriptText else null,
-                existingTranscriptSource = if (canReuseTranscript) turn.transcriptSource else null,
-                item = effectiveItem,
-                logicalKeyPrefix = attemptId,
-                transcriptionProvider = transcriptionProvider,
-                transcriptionModel = transcriptionModel,
-                transcriptionKey = transcriptionKey,
-                evalProvider = evalProvider,
-                evalModel = evalModel,
-                evalKey = evalKey,
-                executor = executor
-            )
-            return when (result) {
-                is ToeicGradingResult.Success -> {
-                    val committed = reconciler.commitWorkerResult(jobId, attemptId, currentGen) { t ->
-                        t.copy(
-                            flowState = if (turn.taskKind == ExamTaskKind.TOEIC_READ_ALOUD) {
-                                ExamTurnFlowState.PRACTICE_COMPLETED
-                            } else {
-                                ExamTurnFlowState.EVALUATED
-                            },
-                            transcriptText = result.transcript,
-                            transcriptSource = result.transcriptSource,
-                            werDiffRate = result.werDiffRate,
-                            werUnassessable = result.werUnassessable,
-                            evalJson = result.evalJson,
-                            updatedAtEpochMs = clock.nowEpochMs()
-                        )
-                    }
-                    if (committed == WorkerCommitOutcome.COMMITTED) ExamTurnProcessOutcome.COMPLETED else ExamTurnProcessOutcome.DISCARDED_STALE
-                }
-                is ToeicGradingResult.Failure -> {
-                    if (result.transcript != null && result.transcriptSource != null) {
-                        markEvalFailedKeepingTranscript(attemptId, jobId, currentGen, result.transcript, result.transcriptSource)
-                    }
-                    val reachedMax = markJobOutcome(jobId, currentGen, result.messageZh, retryable = result.retryable)
-                    if (result.retryable && !reachedMax) ExamTurnProcessOutcome.RETRYABLE_FAILURE else ExamTurnProcessOutcome.ACTION_REQUIRED
-                }
+        val liveConfig = currentExamType?.let { currentConfigProvider(it) }
+        val liveItem = liveConfig?.items?.firstOrNull { it.index == turn.itemIndex }
+        val part2Context = if (turn.taskKind == ExamTaskKind.IELTS_PART2_ROUNDING) {
+            liveConfig?.items?.firstOrNull { it.taskKind == ExamTaskKind.IELTS_PART2_LONG_TURN }?.let { p2 ->
+                "Part 2 Topic: ${p2.stimulusHeader}\nPrompt: ${p2.promptText}\n" +
+                    p2.cueCardBullets.joinToString("\n- ", prefix = "- ")
             }
-        }
-
-        // Remaining path: IELTS (migrated in 0021)
-        val transcript: String
-        val transcriptSource: String
-        if (canReuseTranscript) {
-            transcript = turn.transcriptText.orEmpty().trim()
-            transcriptSource = turn.transcriptSource
-        } else {
-            val trRes = transcriptionProvider.transcribeAudio(
-                audioFile = audioFile!!,
-                mimeType = "audio/mp4",
-                modelId = transcriptionModel,
-                apiKey = transcriptionKey,
-                logicalOperationKey = "transcribe:$attemptId"
-            )
-            if (trRes !is LlmResult.Ok) {
-                val errMsg = formatExamErrorZh(transcriptionProvider.providerId, trRes)
-                val retryable = isRetryable(trRes)
-                val reachedMax = markJobOutcome(jobId, currentGen, errMsg, retryable = retryable)
-                return if (retryable && !reachedMax) ExamTurnProcessOutcome.RETRYABLE_FAILURE else ExamTurnProcessOutcome.ACTION_REQUIRED
-            }
-            transcript = trRes.value.trim()
-            transcriptSource = transcriptionProvider.providerId.name
-        }
-
-        if (transcript.isBlank()) {
-            val committed = reconciler.commitWorkerResult(jobId, attemptId, currentGen) { t ->
-                t.copy(
-                    flowState = ExamTurnFlowState.EVALUATED,
-                    transcriptText = "",
-                    transcriptSource = transcriptSource,
-                    evalJson = null,
-                    updatedAtEpochMs = clock.nowEpochMs()
-                )
-            }
-            return if (committed == WorkerCommitOutcome.COMMITTED) ExamTurnProcessOutcome.COMPLETED else ExamTurnProcessOutcome.DISCARDED_STALE
-        }
-
-        persistTranscriptIfNeeded(attemptId, jobId, currentGen, transcript, transcriptSource)
-
-        val promptQuestion = (liveItem?.promptText ?: snapshotItem?.promptText).orEmpty()
-        val groundTruth = (liveItem?.groundTruthNotes ?: snapshotItem?.groundTruthNotes).orEmpty()
-        val scheduleJson = (liveItem?.sharedScheduleJson ?: snapshotItem?.sharedScheduleJson).orEmpty()
-
-        val evalReq = LlmRequest(
-            providerId = evalProvider.providerId,
-            modelId = evalModel,
-            systemPolicy = PromptBuilder.examEvaluationSystemPolicy(turn.taskKind),
-            userPayload = """
-                PromptQuestion: $promptQuestion
-                VisualOrScheduleContext: $groundTruth $scheduleJson
-                LearnerTranscript: $transcript
-            """.trimIndent(),
-            schemaKind = SchemaKind.EXAM_TURN_EVAL,
-            logicalOperationKey = "exam_eval:$attemptId",
-            operationType = "EXAM_TURN_EVAL",
-            isBackground = true
+        } else null
+        val effectiveItem = ExamConfigItem(
+            index = turn.itemIndex,
+            taskKind = turn.taskKind,
+            titleZh = liveItem?.titleZh ?: snapshotItem?.titleZh.orEmpty(),
+            stimulusHeader = liveItem?.stimulusHeader ?: snapshotItem?.stimulusHeader.orEmpty(),
+            promptText = (liveItem?.promptText ?: snapshotItem?.promptText).orEmpty(),
+            referenceText = liveItem?.referenceText ?: snapshotItem?.referenceText,
+            cueCardBullets = liveItem?.cueCardBullets ?: snapshotItem?.cueCardBullets.orEmpty(),
+            groundTruthNotes = liveItem?.groundTruthNotes ?: snapshotItem?.groundTruthNotes,
+            sharedScheduleJson = liveItem?.sharedScheduleJson ?: snapshotItem?.sharedScheduleJson,
+            speakSeconds = liveItem?.speakSeconds ?: snapshotItem?.speakSeconds ?: 30
         )
-
-        var validatedEvalJson: String? = null
-        var lastErrorMsg = "AI 回傳的評分格式不正確"
-        var lastRetryable = true
-
-        for (attemptIdx in 0..1) {
-            val req = if (attemptIdx == 0) evalReq else evalReq.copy(
-                logicalOperationKey = "exam_eval_retry:$attemptId:$attemptIdx"
-            )
-            val evalRes = executor.executeWithLedger(evalProvider, req, evalKey)
-            if (evalRes !is LlmResult.Ok) {
-                lastErrorMsg = formatExamErrorZh(evalProvider.providerId, evalRes)
-                lastRetryable = isRetryable(evalRes)
-                break
+        val result = evaluateExamTurnStateless(
+            audioFile = audioFile,
+            existingTranscript = if (canReuseTranscript) turn.transcriptText else null,
+            existingTranscriptSource = if (canReuseTranscript) turn.transcriptSource else null,
+            item = effectiveItem,
+            logicalKeyPrefix = attemptId,
+            transcriptionProvider = transcriptionProvider,
+            transcriptionModel = transcriptionModel,
+            transcriptionKey = transcriptionKey,
+            evalProvider = evalProvider,
+            evalModel = evalModel,
+            evalKey = evalKey,
+            executor = executor,
+            part2ContextPrompt = part2Context
+        )
+        return when (result) {
+            is ToeicGradingResult.Success -> {
+                val committed = reconciler.commitWorkerResult(jobId, attemptId, currentGen) { t ->
+                    t.copy(
+                        flowState = if (turn.taskKind == ExamTaskKind.TOEIC_READ_ALOUD) {
+                            ExamTurnFlowState.PRACTICE_COMPLETED
+                        } else {
+                            ExamTurnFlowState.EVALUATED
+                        },
+                        transcriptText = result.transcript,
+                        transcriptSource = result.transcriptSource,
+                        werDiffRate = result.werDiffRate,
+                        werUnassessable = result.werUnassessable,
+                        evalJson = result.evalJson,
+                        updatedAtEpochMs = clock.nowEpochMs()
+                    )
+                }
+                if (committed == WorkerCommitOutcome.COMMITTED) ExamTurnProcessOutcome.COMPLETED else ExamTurnProcessOutcome.DISCARDED_STALE
             }
-            val parsedResult = ToeicRubric.parseAndValidateExamEval(evalRes.value, transcript)
-                .map { json.encodeToString(it) }
-            if (parsedResult.isSuccess) {
-                validatedEvalJson = parsedResult.getOrThrow()
-                break
-            } else {
-                lastErrorMsg = "AI 回傳的評分格式不正確"
-                lastRetryable = true
+            is ToeicGradingResult.Failure -> {
+                if (result.transcript != null && result.transcriptSource != null) {
+                    markEvalFailedKeepingTranscript(attemptId, jobId, currentGen, result.transcript, result.transcriptSource)
+                }
+                val reachedMax = markJobOutcome(jobId, currentGen, result.messageZh, retryable = result.retryable)
+                if (result.retryable && !reachedMax) ExamTurnProcessOutcome.RETRYABLE_FAILURE else ExamTurnProcessOutcome.ACTION_REQUIRED
             }
         }
-
-        if (validatedEvalJson == null) {
-            markEvalFailedKeepingTranscript(attemptId, jobId, currentGen, transcript, transcriptSource)
-            val reachedMax = markJobOutcome(jobId, currentGen, lastErrorMsg, retryable = lastRetryable)
-            return if (lastRetryable && !reachedMax) ExamTurnProcessOutcome.RETRYABLE_FAILURE else ExamTurnProcessOutcome.ACTION_REQUIRED
-        }
-
-        val committed = reconciler.commitWorkerResult(jobId, attemptId, currentGen) { t ->
-            t.copy(
-                flowState = ExamTurnFlowState.EVALUATED,
-                transcriptText = transcript,
-                transcriptSource = transcriptSource,
-                evalJson = validatedEvalJson,
-                updatedAtEpochMs = clock.nowEpochMs()
-            )
-        }
-        return if (committed == WorkerCommitOutcome.COMMITTED) ExamTurnProcessOutcome.COMPLETED else ExamTurnProcessOutcome.DISCARDED_STALE
     }
 
     private fun examTypeFor(taskKind: ExamTaskKind): ExamType? = when (taskKind) {

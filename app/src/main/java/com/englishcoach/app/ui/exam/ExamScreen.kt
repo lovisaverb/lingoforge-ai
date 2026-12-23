@@ -556,61 +556,57 @@ fun ExamReportScreen(
                         }
                     }
                 }
-            } else {
+            } else if (report.ieltsSummary != null) {
+                val s = report.ieltsSummary
                 item {
-                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    ElevatedCard(modifier = Modifier.fillMaxWidth().testTag("ielts_summary_card")) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("作答覆蓋率統計", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (s.estimatedBandInterval != null) {
+                                    "整場估計：${s.estimatedBandInterval}"
+                                } else {
+                                    "已評分 ${s.scoredCount} / ${s.totalItems} 題"
+                                },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (s.scoredCount > 0) {
+                                Text(
+                                    "連貫 ${IeltsRubric.formatBand(s.coherenceAvg)} · 字彙 ${IeltsRubric.formatBand(s.lexicalAvg)} · 文法 ${IeltsRubric.formatBand(s.grammarAvg)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Text("完成作答題數：${report.answeredItemsCount} / ${report.totalItems} 題")
-                            Text("納入文字評量題數（自由表達）：${report.assessableValidCount} / ${report.assessableFreeProdTotal} 題")
                             Text("練習設定目標：${report.targetLevelLabel}", style = MaterialTheme.typography.bodySmall)
+                            if (s.unansweredCount > 0 && s.estimatedBandInterval != null) {
+                                Text("${s.unansweredCount} 題未作答，沒有算進估計", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             if (report.pendingItemCount > 0) {
-                                Text("評分中… 已完成 ${report.completedItemCount} / ${report.totalItems}", style = MaterialTheme.typography.bodySmall)
+                                Text("評分中… 已完成 ${report.completedItemCount} / ${report.totalItems}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                            if (s.legacyCount > 0) {
+                                Text("${s.legacyCount} 題待重新評分（舊標準）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (s.failedCount > 0) {
+                                Text("${s.failedCount} 題評分失敗", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                            if (s.estimatedBandInterval != null) {
+                                HorizontalDivider()
+                                Surface(color = EvalAmberBg, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+                                    Text(report.intervalCaveatZh, style = MaterialTheme.typography.bodySmall, color = EvalAmber, modifier = Modifier.padding(10.dp))
+                                }
+                            } else if (s.missingRequirementZh != null) {
+                                Text(s.missingRequirementZh, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (report.simulationModified) {
                                 Text("⚠ 本場含重錄或裝置中斷調整，模擬條件與標準考試略有差異", style = MaterialTheme.typography.bodySmall, color = EvalAmber)
                             }
                             if (retryableCount >= 2) {
-                                Button(onClick = onRetryAll, modifier = Modifier.fillMaxWidth()) {
+                                Button(onClick = onRetryAll, modifier = Modifier.fillMaxWidth().testTag("retry_all_scoring_button")) {
                                     Text("全部重新評分")
                                 }
                             }
-                        }
-                    }
-                }
-
-                item {
-                    if (report.sufficientEvidence && report.dimensions != null) {
-                        val d = report.dimensions
-                        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("主評量核心：可觀察文字維度表現", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("• 詞彙多樣性：${"%.1f".format(d.lexicalAvg)} / 5.0")
-                                Text("• 文法準確度：${"%.1f".format(d.grammarAvg)} / 5.0")
-                                Text("• 切題與組織：${"%.1f".format(d.coherenceAvg)} / 5.0")
-                                if (d.citedQuotes.isNotEmpty()) {
-                                    Text("引用原話證據：", fontWeight = FontWeight.SemiBold)
-                                    d.citedQuotes.forEach { q -> Text("「$q」", style = MaterialTheme.typography.bodySmall) }
-                                }
-                                if (report.nonOfficialTextInterval != null) {
-                                    HorizontalDivider()
-                                    Surface(color = EvalAmberBg, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
-                                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text(report.nonOfficialTextInterval, fontWeight = FontWeight.Bold, color = EvalAmber)
-                                            Text(report.intervalCaveatZh, style = MaterialTheme.typography.bodySmall, color = EvalAmber)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        Card(colors = CardDefaults.cardColors(containerColor = EvalAmberBg), modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                report.insufficiencyReasonZh ?: "有效自由表達證據不足，不產出總體維度評級與參考級分區間。",
-                                color = EvalAmber,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(14.dp)
-                            )
                         }
                     }
                 }
@@ -622,11 +618,7 @@ fun ExamReportScreen(
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                if (report.examType == ExamType.TOEIC || report.examType == ExamType.TOEFL_2026) {
-                                    "Q${row.itemIndex + 1} ${ToeicRubric.taskTypeNameZh(row.taskKind)}"
-                                } else {
-                                    "第 ${row.itemIndex + 1} 題 · ${ToeicRubric.taskTypeNameZh(row.taskKind)}"
-                                },
+                                "Q${row.itemIndex + 1} ${ToeicRubric.taskTypeNameZh(row.taskKind)}",
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f)
                             )
@@ -644,7 +636,32 @@ fun ExamReportScreen(
                             )
                         }
 
-                        if (row.toeicEval != null) {
+                        if (row.ieltsEval != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    IeltsRubric.formatBand(row.ieltsEval.overallBand),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (row.practiceAttemptCount > 0 && row.practiceBestBand != null) {
+                                    Text(
+                                        "練習最佳 ${IeltsRubric.formatBand(row.practiceBestBand)}（${row.practiceAttemptCount} 次）",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                            Text(
+                                "連貫 ${row.ieltsEval.coherence} · 字彙 ${row.ieltsEval.lexical} · 文法 ${row.ieltsEval.grammar}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (row.toeicEval != null) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -704,6 +721,12 @@ fun ExamReportScreen(
                                     )
                                 }
                             }
+                        } else if (report.examType == ExamType.IELTS && row.practiceAttemptCount > 0 && row.practiceBestBand != null) {
+                            Text(
+                                "練習最佳 ${IeltsRubric.formatBand(row.practiceBestBand)}（${row.practiceAttemptCount} 次）",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
                         } else if ((report.examType == ExamType.TOEIC || report.examType == ExamType.TOEFL_2026) && row.practiceAttemptCount > 0) {
                             val label = if (row.practiceBestScore != null) {
                                 "練習最佳 ${row.practiceBestScore} / ${ToeicRubric.maxScoreFor(row.taskKind)}（${row.practiceAttemptCount} 次）"
@@ -733,7 +756,17 @@ fun ExamReportScreen(
                             Text("逐字稿：${row.transcriptText}", style = MaterialTheme.typography.bodySmall)
                         }
 
-                        if (row.toeicEval != null) {
+                        if (row.ieltsEval != null) {
+                            Text("為什麼是這個級分：${row.ieltsEval.reasonZh}", style = MaterialTheme.typography.bodySmall)
+                            Text("怎麼再進一級：${row.ieltsEval.nextLevelZh}", style = MaterialTheme.typography.bodySmall)
+                            if (row.ieltsEval.improvedSample.isNotBlank()) {
+                                Text(
+                                    "把你的回答改得更好：${row.ieltsEval.improvedSample}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = adaptiveEvalGreen()
+                                )
+                            }
+                        } else if (row.toeicEval != null) {
                             Text("為什麼是這個分數：${row.toeicEval.reasonZh}", style = MaterialTheme.typography.bodySmall)
                             Text("怎麼拿更高分：${row.toeicEval.nextLevelZh}", style = MaterialTheme.typography.bodySmall)
                             if (row.toeicEval.improvedSample.isNotBlank()) {
@@ -742,13 +775,6 @@ fun ExamReportScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = adaptiveEvalGreen()
                                 )
-                            }
-                        } else if (row.evalDetail != null) {
-                            if (row.evalDetail.topImprovementZh.isNotBlank()) {
-                                Text("改進建議：${row.evalDetail.topImprovementZh}", style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (row.evalDetail.improvedSample.isNotBlank()) {
-                                Text("進階表達參考：${row.evalDetail.improvedSample}", style = MaterialTheme.typography.bodySmall, color = adaptiveEvalGreen())
                             }
                         }
 
@@ -802,8 +828,9 @@ fun ExamReportScreen(
                         }
 
                         val rubricLevels = ToeicRubric.levelsFor(row.taskKind)
-                        if (report.examType == ExamType.TOEIC || report.examType == ExamType.TOEFL_2026) {
+                        run {
                             var refExpanded by remember(row.attemptId) { mutableStateOf(false) }
+                            var showAllIeltsBands by remember(row.attemptId) { mutableStateOf(false) }
                             val sampleText = row.sampleAnswer
                             if (!sampleText.isNullOrBlank()) {
                                 Row(
@@ -843,7 +870,7 @@ fun ExamReportScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                if (rubricLevels.isNotEmpty()) {
+                                if (rubricLevels.isNotEmpty() || report.examType == ExamType.IELTS) {
                                     TextButton(
                                         onClick = { rubricExpanded = !rubricExpanded },
                                         contentPadding = PaddingValues(0.dp),
@@ -859,7 +886,13 @@ fun ExamReportScreen(
                                     Text("再說一次")
                                 }
                             }
-                            if (rubricExpanded && rubricLevels.isNotEmpty()) {
+                            if (rubricExpanded && report.examType == ExamType.IELTS) {
+                                IeltsRubricSummaryView(
+                                    eval = row.ieltsEval,
+                                    showAll = showAllIeltsBands,
+                                    onToggleShowAll = { showAllIeltsBands = !showAllIeltsBands }
+                                )
+                            } else if (rubricExpanded && rubricLevels.isNotEmpty()) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1036,20 +1069,33 @@ fun ToeicPracticeBottomSheet(
                     }
                 }
                 PracticePhase.DONE -> {
-                    val comparisonText = if (state.item.taskKind == ExamTaskKind.TOEIC_READ_ALOUD) {
-                        val origStr = state.originalMatchRate?.let { "${(it * 100.0).roundToInt()}%" }
-                            ?: if (state.originalStatus == ExamReportStatus.UNANSWERED) "未作答" else "未評分"
-                        val newStr = state.resultMatchRate?.let { "${(it * 100.0).roundToInt()}%" } ?: "無法判定"
-                        if (state.originalMatchRate != null) "原本 $origStr → 這次 $newStr" else "原本：$origStr · 這次：$newStr"
-                    } else {
-                        val origStr = state.originalScore?.let { "$it / ${state.originalMaxScore}" }
-                        val newStr = "${state.resultScore ?: 0} / ${state.originalMaxScore}"
-                        if (origStr != null) {
-                            "原本 $origStr → 這次 $newStr"
-                        } else if (state.originalStatus == ExamReportStatus.UNANSWERED) {
-                            "原本：未作答 → 這次 $newStr"
-                        } else {
-                            "原本：未評分 → 這次 $newStr"
+                    val isIeltsItem = state.resultIeltsEval != null
+                    val comparisonText = when {
+                        isIeltsItem -> {
+                            val newBand = IeltsRubric.formatBand(state.resultIeltsEval!!.overallBand)
+                            val origBand = state.originalIeltsEval?.let { IeltsRubric.formatBand(it.overallBand) }
+                            when {
+                                origBand != null -> "原本 $origBand → 這次 $newBand"
+                                state.originalStatus == ExamReportStatus.UNANSWERED -> "原本：未作答 → 這次 $newBand"
+                                else -> "原本：未評分 → 這次 $newBand"
+                            }
+                        }
+                        state.item.taskKind == ExamTaskKind.TOEIC_READ_ALOUD -> {
+                            val origStr = state.originalMatchRate?.let { "${(it * 100.0).roundToInt()}%" }
+                                ?: if (state.originalStatus == ExamReportStatus.UNANSWERED) "未作答" else "未評分"
+                            val newStr = state.resultMatchRate?.let { "${(it * 100.0).roundToInt()}%" } ?: "無法判定"
+                            if (state.originalMatchRate != null) "原本 $origStr → 這次 $newStr" else "原本：$origStr · 這次：$newStr"
+                        }
+                        else -> {
+                            val origStr = state.originalScore?.let { "$it / ${state.originalMaxScore}" }
+                            val newStr = "${state.resultScore ?: 0} / ${state.originalMaxScore}"
+                            if (origStr != null) {
+                                "原本 $origStr → 這次 $newStr"
+                            } else if (state.originalStatus == ExamReportStatus.UNANSWERED) {
+                                "原本：未作答 → 這次 $newStr"
+                            } else {
+                                "原本：未評分 → 這次 $newStr"
+                            }
                         }
                     }
                     ElevatedCard(
@@ -1058,10 +1104,31 @@ fun ToeicPracticeBottomSheet(
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(comparisonText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (isIeltsItem) {
+                                val resEv = state.resultIeltsEval!!
+                                val origEv = state.originalIeltsEval
+                                val deltaLine = if (origEv != null) {
+                                    "連貫 ${origEv.coherence} → ${resEv.coherence} · 字彙 ${origEv.lexical} → ${resEv.lexical} · 文法 ${origEv.grammar} → ${resEv.grammar}"
+                                } else {
+                                    "連貫 ${resEv.coherence} · 字彙 ${resEv.lexical} · 文法 ${resEv.grammar}"
+                                }
+                                Text(deltaLine, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            }
                             if (!state.transcript.isNullOrBlank()) {
                                 Text("逐字稿：${state.transcript}", style = MaterialTheme.typography.bodySmall)
                             }
-                            if (state.resultEval != null) {
+                            if (isIeltsItem) {
+                                val resEv = state.resultIeltsEval!!
+                                Text("為什麼是這個級分：${resEv.reasonZh}", style = MaterialTheme.typography.bodySmall)
+                                Text("怎麼再進一級：${resEv.nextLevelZh}", style = MaterialTheme.typography.bodySmall)
+                                if (resEv.improvedSample.isNotBlank()) {
+                                    Text(
+                                        "把你的回答改得更好：${resEv.improvedSample}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = adaptiveEvalGreen()
+                                    )
+                                }
+                            } else if (state.resultEval != null) {
                                 Text("為什麼是這個分數：${state.resultEval.reasonZh}", style = MaterialTheme.typography.bodySmall)
                                 Text("怎麼拿更高分：${state.resultEval.nextLevelZh}", style = MaterialTheme.typography.bodySmall)
                                 if (state.resultEval.improvedSample.isNotBlank()) {
@@ -1078,8 +1145,8 @@ fun ToeicPracticeBottomSheet(
                                     Text(if (isPlayingSelf) "停止回聽" else "回聽這次錄音")
                                 }
                             }
-                            val rubricLevels = ToeicRubric.levelsFor(state.item.taskKind)
-                            if (rubricLevels.isNotEmpty()) {
+                            if (isIeltsItem) {
+                                var showAllBands by remember(state.item.index) { mutableStateOf(false) }
                                 TextButton(
                                     onClick = { rubricExpanded = !rubricExpanded },
                                     contentPadding = PaddingValues(0.dp)
@@ -1087,20 +1154,37 @@ fun ToeicPracticeBottomSheet(
                                     Text(if (rubricExpanded) "收合評分標準" else "評分標準")
                                 }
                                 if (rubricExpanded) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        rubricLevels.forEach { lvl ->
-                                            val isCurrent = state.resultEval?.score == lvl.score
-                                            Surface(
-                                                color = if (isCurrent) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
-                                                shape = MaterialTheme.shapes.small,
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Text(
-                                                    "${if (isCurrent) "▶ " else ""}${lvl.score} 分：${lvl.zh}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
+                                    IeltsRubricSummaryView(
+                                        eval = state.resultIeltsEval,
+                                        showAll = showAllBands,
+                                        onToggleShowAll = { showAllBands = !showAllBands }
+                                    )
+                                }
+                            } else {
+                                val rubricLevels = ToeicRubric.levelsFor(state.item.taskKind)
+                                if (rubricLevels.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { rubricExpanded = !rubricExpanded },
+                                        contentPadding = PaddingValues(0.dp)
+                                    ) {
+                                        Text(if (rubricExpanded) "收合評分標準" else "評分標準")
+                                    }
+                                    if (rubricExpanded) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            rubricLevels.forEach { lvl ->
+                                                val isCurrent = state.resultEval?.score == lvl.score
+                                                Surface(
+                                                    color = if (isCurrent) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
+                                                    shape = MaterialTheme.shapes.small,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        "${if (isCurrent) "▶ " else ""}${lvl.score} 分：${lvl.zh}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1117,6 +1201,81 @@ fun ToeicPracticeBottomSheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IeltsRubricSummaryView(
+    eval: IeltsTurnEvalDetail?,
+    showAll: Boolean,
+    onToggleShowAll: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        IeltsRubric.criteria.forEach { criterion ->
+            val currentBand = when (criterion.key) {
+                "coherence" -> eval?.coherence
+                "lexical" -> eval?.lexical
+                else -> eval?.grammar
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(criterion.labelZh, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                if (!showAll && currentBand != null) {
+                    val curLvl = criterion.levels.firstOrNull { it.score == currentBand }
+                    val nextLvl = if (currentBand < 9) criterion.levels.firstOrNull { it.score == currentBand + 1 } else null
+                    if (curLvl != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "▶ 你在的這一級（${curLvl.score}）：${curLvl.zh}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (nextLvl != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "再上一級（${nextLvl.score}）：${nextLvl.zh}",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                } else {
+                    criterion.levels.forEach { lvl ->
+                        val isCurrent = currentBand == lvl.score
+                        Surface(
+                            color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "${if (isCurrent) "▶ " else ""}${lvl.score} 級：${lvl.zh}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (eval != null) {
+            TextButton(onClick = onToggleShowAll, contentPadding = PaddingValues(0.dp)) {
+                Text(if (showAll) "只看目前與下一級" else "看全部級分")
             }
         }
     }

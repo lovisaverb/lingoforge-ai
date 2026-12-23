@@ -68,6 +68,7 @@ data class ToeicPracticeState(
     val originalScore: Int?,
     val originalMaxScore: Int,
     val originalMatchRate: Double?,
+    val originalIeltsEval: IeltsTurnEvalDetail? = null,
     val originalStatus: ExamReportStatus,
     val phase: PracticePhase = PracticePhase.IDLE,
     val remainingSeconds: Int = item.speakSeconds,
@@ -78,6 +79,7 @@ data class ToeicPracticeState(
     val resultScore: Int? = null,
     val resultMatchRate: Double? = null,
     val resultEval: ToeicTurnEvalDetail? = null,
+    val resultIeltsEval: IeltsTurnEvalDetail? = null,
     val errorMessage: String? = null,
     val referenceExpanded: Boolean = true
 )
@@ -180,7 +182,18 @@ class ExamController(private val container: AppContainer) {
                             }
                         }
                     }
-                    else -> Unit
+                    ExamType.IELTS -> {
+                        val cfg = runCatching { ExamConfigLoader.loadFromAssets(container.context, ExamType.IELTS) }.getOrNull()
+                        if (cfg != null) {
+                            val rep = ExamReportBuilder.build(sess, cfg, allTurns[sess.uuid].orEmpty(), jobsMap)
+                            val s = rep.ieltsSummary
+                            summaries[sess.uuid] = when {
+                                s?.estimatedBandInterval != null -> "估計 ${s.estimatedBandInterval}"
+                                s != null && s.scoredCount > 0 -> "已評分 ${s.scoredCount} / ${s.totalItems} 題"
+                                else -> "尚未評分"
+                            }
+                        }
+                    }
                 }
             }
             _ui.update { it.copy(pastSessions = list, pastSessionSummaries = summaries) }
@@ -550,6 +563,7 @@ class ExamController(private val container: AppContainer) {
                     originalScore = row.toeicEval?.score,
                     originalMaxScore = ToeicRubric.maxScoreFor(item.taskKind),
                     originalMatchRate = origMatch,
+                    originalIeltsEval = row.ieltsEval,
                     originalStatus = row.reportStatus,
                     phase = PracticePhase.IDLE,
                     remainingSeconds = item.speakSeconds,
@@ -823,7 +837,13 @@ class ExamController(private val container: AppContainer) {
                     )
                 )
             }
-            val result = evaluateToeicTurnStateless(
+            val part2Context = if (target.item.taskKind == ExamTaskKind.IELTS_PART2_ROUNDING) {
+                _ui.value.activeConfig?.items?.firstOrNull { it.taskKind == ExamTaskKind.IELTS_PART2_LONG_TURN }?.let { p2 ->
+                    "Part 2 Topic: ${p2.stimulusHeader}\nPrompt: ${p2.promptText}\n" +
+                        p2.cueCardBullets.joinToString("\n- ", prefix = "- ")
+                }
+            } else null
+            val result = evaluateExamTurnStateless(
                 audioFile = target.audioFilePath?.let(::File),
                 existingTranscript = if (reuseTranscript) target.transcript else null,
                 existingTranscriptSource = if (reuseTranscript) target.transcriptSource else null,
@@ -836,6 +856,7 @@ class ExamController(private val container: AppContainer) {
                 evalModel = prefs.activeLlmModel,
                 evalKey = evalKey,
                 executor = container.executor,
+                part2ContextPrompt = part2Context,
                 onStageChanged = { stage ->
                     _ui.update { st ->
                         val p = st.activePractice ?: return@update st
@@ -872,6 +893,7 @@ class ExamController(private val container: AppContainer) {
                                 resultScore = result.score,
                                 resultMatchRate = result.wordMatchRate,
                                 resultEval = result.toeicEval,
+                                resultIeltsEval = result.ieltsEval,
                                 errorMessage = null
                             )
                         )
