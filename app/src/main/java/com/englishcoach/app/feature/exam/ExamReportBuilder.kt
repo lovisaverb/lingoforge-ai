@@ -48,6 +48,8 @@ data class ExamTurnReportRow(
     val lastError: String? = null,
     val canRetry: Boolean = false,
     val missingAudioAndTranscript: Boolean = false,
+    val isAutoRetrying: Boolean = false,
+    val blankTranscriptWithAudio: Boolean = false,
     val sampleAnswer: String? = null,
     val practiceAttemptCount: Int = 0,
     val practiceBestScore: Int? = null,
@@ -270,9 +272,11 @@ object ExamReportBuilder {
         } else null
 
         val baseStatus = t.flowState.toReportStatus()
+        val isAutoRetrying = job?.status == PendingJobStatus.RETRY_WAIT &&
+            (baseStatus == ExamReportStatus.PENDING_TRANSCRIPTION || baseStatus == ExamReportStatus.TRANSCRIPTION_FAILED)
         val effectiveStatus = when {
-            baseStatus == ExamReportStatus.PENDING_TRANSCRIPTION &&
-                (job?.status == PendingJobStatus.RETRY_WAIT || job?.status == PendingJobStatus.FAILED) ->
+            isAutoRetrying -> ExamReportStatus.PENDING_TRANSCRIPTION
+            baseStatus == ExamReportStatus.PENDING_TRANSCRIPTION && job?.status == PendingJobStatus.FAILED ->
                 ExamReportStatus.TRANSCRIPTION_FAILED
             isToeic && t.taskKind.isFreeProduction() &&
                 baseStatus == ExamReportStatus.VALID_RESPONSE && toeicEval == null ->
@@ -281,23 +285,31 @@ object ExamReportBuilder {
         }
 
         val hasMediaOrText = t.audioFilePresent || !t.transcriptText.isNullOrBlank()
+        val blankTranscriptWithAudio = t.audioFilePresent &&
+            t.transcriptText.isNullOrBlank() &&
+            effectiveStatus == ExamReportStatus.VALID_RESPONSE
         val isOldUncomparedReadAloud = isToeic &&
             t.taskKind == ExamTaskKind.TOEIC_READ_ALOUD &&
             t.werDiffRate == null &&
             !t.werUnassessable &&
             effectiveStatus == ExamReportStatus.VALID_RESPONSE &&
             t.audioFilePresent
-        val canRetry = (effectiveStatus == ExamReportStatus.TRANSCRIPTION_FAILED && hasMediaOrText) ||
+        val canRetry = ((effectiveStatus == ExamReportStatus.TRANSCRIPTION_FAILED || isAutoRetrying) && hasMediaOrText) ||
+            blankTranscriptWithAudio ||
             isOldUncomparedReadAloud
         val missingMedia = effectiveStatus == ExamReportStatus.TRANSCRIPTION_FAILED && !hasMediaOrText
 
-        val lastError = if (effectiveStatus == ExamReportStatus.TRANSCRIPTION_FAILED) {
-            if (missingMedia) {
-                "錄音已不在，無法評分"
-            } else {
-                job?.lastError?.takeIf { it.isNotBlank() } ?: "評分失敗，請再試一次"
+        val lastError = when {
+            isAutoRetrying -> job?.lastError?.takeIf { it.isNotBlank() } ?: "評分暫時失敗"
+            effectiveStatus == ExamReportStatus.TRANSCRIPTION_FAILED -> {
+                if (missingMedia) {
+                    "錄音已不在，無法評分"
+                } else {
+                    job?.lastError?.takeIf { it.isNotBlank() } ?: "評分失敗，請再試一次"
+                }
             }
-        } else null
+            else -> null
+        }
 
         return ExamTurnReportRow(
             attemptId = t.attemptId,
@@ -315,7 +327,9 @@ object ExamReportBuilder {
             toeicEval = toeicEval,
             lastError = lastError,
             canRetry = canRetry,
-            missingAudioAndTranscript = missingMedia
+            missingAudioAndTranscript = missingMedia,
+            isAutoRetrying = isAutoRetrying,
+            blankTranscriptWithAudio = blankTranscriptWithAudio
         )
     }
 

@@ -460,7 +460,7 @@ fun ExamReportScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val retryableCount = report.turnRows.count { it.canRetry }
+    val retryableCount = report.turnRows.count { it.canRetry && !it.blankTranscriptWithAudio }
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -523,6 +523,14 @@ fun ExamReportScreen(
                                         Text(s.estimatedInterval, fontWeight = FontWeight.Bold, color = EvalAmber)
                                         Text(report.intervalCaveatZh, style = MaterialTheme.typography.bodySmall, color = EvalAmber)
                                     }
+                                }
+                            } else if (s.pendingCount > 0 || report.pendingItemCount > 0) {
+                                if (s.scoredCount >= 5) {
+                                    Text(
+                                        "全部評完才估計總分",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             } else {
                                 Text(
@@ -619,7 +627,18 @@ fun ExamReportScreen(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f)
                             )
-                            AssistChip(onClick = {}, label = { Text(ToeicRubric.reportStatusLabelZh(row.reportStatus)) })
+                            AssistChip(
+                                onClick = {},
+                                label = {
+                                    Text(
+                                        if (row.blankTranscriptWithAudio && report.examType != ExamType.TOEIC) {
+                                            "沒有聽到內容"
+                                        } else {
+                                            ToeicRubric.reportStatusLabelZh(row.reportStatus)
+                                        }
+                                    )
+                                }
+                            )
                         }
 
                         if (row.toeicEval != null) {
@@ -707,7 +726,7 @@ fun ExamReportScreen(
                                 Text(
                                     "把你的回答改得更好：${row.toeicEval.improvedSample}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = EvalGreen
+                                    color = adaptiveEvalGreen()
                                 )
                             }
                         } else if (row.evalDetail != null) {
@@ -715,11 +734,17 @@ fun ExamReportScreen(
                                 Text("改進建議：${row.evalDetail.topImprovementZh}", style = MaterialTheme.typography.bodySmall)
                             }
                             if (row.evalDetail.improvedSample.isNotBlank()) {
-                                Text("進階表達參考：${row.evalDetail.improvedSample}", style = MaterialTheme.typography.bodySmall, color = EvalGreen)
+                                Text("進階表達參考：${row.evalDetail.improvedSample}", style = MaterialTheme.typography.bodySmall, color = adaptiveEvalGreen())
                             }
                         }
 
-                        if (row.reportStatus == ExamReportStatus.TRANSCRIPTION_FAILED) {
+                        if (row.isAutoRetrying) {
+                            Text(
+                                "${row.lastError ?: "評分暫時失敗"}，稍後自動重試",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (row.reportStatus == ExamReportStatus.TRANSCRIPTION_FAILED) {
                             if (row.missingAudioAndTranscript) {
                                 Text("錄音已不在，無法評分", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             } else {
@@ -729,6 +754,13 @@ fun ExamReportScreen(
                                     color = MaterialTheme.colorScheme.error
                                 )
                             }
+                        }
+                        if (row.blankTranscriptWithAudio) {
+                            Text(
+                                "沒有聽到英文內容。如果你有說話，請回聽錄音，再按重新評分。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
                         if (row.canRetry) {
@@ -1008,6 +1040,13 @@ fun ToeicPracticeBottomSheet(
                             if (state.resultEval != null) {
                                 Text("為什麼是這個分數：${state.resultEval.reasonZh}", style = MaterialTheme.typography.bodySmall)
                                 Text("怎麼拿更高分：${state.resultEval.nextLevelZh}", style = MaterialTheme.typography.bodySmall)
+                                if (state.resultEval.improvedSample.isNotBlank()) {
+                                    Text(
+                                        "把你的回答改得更好：${state.resultEval.improvedSample}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = adaptiveEvalGreen()
+                                    )
+                                }
                             }
                             if (!state.audioFilePath.isNullOrBlank()) {
                                 TextButton(onClick = onToggleSelfPlay, contentPadding = PaddingValues(0.dp)) {

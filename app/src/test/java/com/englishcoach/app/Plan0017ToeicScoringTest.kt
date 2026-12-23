@@ -104,7 +104,7 @@ class Plan0017ToeicScoringTest {
             )
             assertEquals(ExamTurnProcessOutcome.ACTION_REQUIRED, blockedOutcome)
             assertEquals(0, server.requestCount)
-            assertEquals(PendingJobStatus.RETRY_WAIT, store.getPendingJob(jobId)?.status)
+            assertEquals(PendingJobStatus.FAILED, store.getPendingJob(jobId)?.status)
             assertEquals("沒有授權送出錄音", store.getPendingJob(jobId)?.lastError)
 
             // 2. Grant consent -> sends audio + eval requests cleanly

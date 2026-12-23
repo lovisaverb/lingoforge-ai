@@ -92,6 +92,10 @@ sealed interface ToeicGradingResult {
     ) : ToeicGradingResult
 }
 
+private val ENGLISH_WORD_REGEX = Regex("[A-Za-z]{2,}")
+
+internal fun hasEnglishWord(text: String): Boolean = ENGLISH_WORD_REGEX.containsMatchIn(text)
+
 /**
  * Pure (DB-free) TOEIC transcribe + score pipeline shared by exam scoring and report practice.
  */
@@ -111,7 +115,7 @@ suspend fun evaluateToeicTurnStateless(
     onStageChanged: (String) -> Unit = {}
 ): ToeicGradingResult {
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    val canReuse = existingTranscript != null && !existingTranscriptSource.isNullOrBlank()
+    val canReuse = !existingTranscript.isNullOrBlank() && !existingTranscriptSource.isNullOrBlank()
     val transcript: String
     val transcriptSource: String
     if (canReuse) {
@@ -166,6 +170,25 @@ suspend fun evaluateToeicTurnStateless(
         )
         return ToeicGradingResult.Success(
             transcript = "",
+            transcriptSource = transcriptSource,
+            score = 0,
+            maxScore = maxScore,
+            werDiffRate = null,
+            werUnassessable = false,
+            toeicEval = local,
+            evalJson = json.encodeToString(local)
+        )
+    }
+    if (!hasEnglishWord(transcript)) {
+        val local = ToeicTurnEvalDetail(
+            score = 0,
+            reasonZh = "沒有說英文",
+            nextLevelZh = "請用英文回答題目。",
+            citedEvidence = emptyList(),
+            improvedSample = ""
+        )
+        return ToeicGradingResult.Success(
+            transcript = transcript,
             transcriptSource = transcriptSource,
             score = 0,
             maxScore = maxScore,
@@ -294,7 +317,7 @@ class ExamTurnProcessor(
             return ExamTurnProcessOutcome.DISCARDED_STALE
         }
 
-        val canReuseTranscript = turn.transcriptText != null && turn.transcriptSource.isNotBlank()
+        val canReuseTranscript = !turn.transcriptText.isNullOrBlank() && turn.transcriptSource.isNotBlank()
         val audioFile = turn.finalAudioPath?.let(::File)
         val hasAudio = audioFile != null && audioFile.exists()
 
@@ -642,9 +665,10 @@ class ExamTurnProcessor(
             if (cur != null && !cur.canceled && store.getGlobalDbGeneration() == currentGen) {
                 val nextCount = cur.attemptCount + 1
                 reachedMax = retryable && nextCount >= MAX_RETRY_ATTEMPTS
+                val willAutoRetry = retryable && !reachedMax
                 store.upsertPendingJob(
                     cur.copy(
-                        status = if (reachedMax) PendingJobStatus.FAILED else PendingJobStatus.RETRY_WAIT,
+                        status = if (willAutoRetry) PendingJobStatus.RETRY_WAIT else PendingJobStatus.FAILED,
                         attemptCount = nextCount,
                         lastError = error,
                         updatedAtEpochMs = clock.nowEpochMs()

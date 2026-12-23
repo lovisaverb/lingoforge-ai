@@ -7,13 +7,19 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import com.englishcoach.app.core.model.FontScaleTier
 import com.englishcoach.app.core.model.ThemeMode
 
 val EvalGreen = Color(0xFF1B8A5A)
+val EvalGreenOnDark = Color(0xFF6FDDA4)
 val EvalGreenBg = Color(0xFFE4F6EC)
+
+@Composable
+fun adaptiveEvalGreen(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) EvalGreenOnDark else EvalGreen
 val EvalAmber = Color(0xFFB86B00)
 val EvalAmberBg = Color(0xFFFFF3DC)
 val EvalRed = Color(0xFFC62828)

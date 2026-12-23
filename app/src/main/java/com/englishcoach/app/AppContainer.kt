@@ -291,7 +291,7 @@ class AppContainer(val context: Context, dbName: String = "lingoforge_coach.db")
             if (cur != null && !cur.canceled && cur.capturedGlobalDbGeneration == currentGen) {
                 store.upsertPendingJob(
                     cur.copy(
-                        status = PendingJobStatus.RETRY_WAIT,
+                        status = PendingJobStatus.FAILED,
                         lastError = errorMsg,
                         updatedAtEpochMs = clock.nowEpochMs()
                     )

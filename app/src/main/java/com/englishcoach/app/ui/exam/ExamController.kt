@@ -294,7 +294,7 @@ class ExamController(private val container: AppContainer) {
 
     fun retryAllFailedScoring() {
         val report = _ui.value.activeReport ?: return
-        val ids = report.turnRows.filter { it.canRetry }.map { it.attemptId }
+        val ids = report.turnRows.filter { it.canRetry && !it.blankTranscriptWithAudio }.map { it.attemptId }
         if (ids.isEmpty()) return
         requestRetryTurns(ids)
     }
@@ -549,6 +549,7 @@ class ExamController(private val container: AppContainer) {
         practiceEvalJob = null
         val curRecId = _ui.value.activePractice?.takeIf { it.phase == PracticePhase.RECORDING }?.recordingAttemptId
         if (!curRecId.isNullOrBlank()) {
+            container.interruptionMonitor.stopMonitoring()
             container.coordinator.dispatch(CoordinatorEvent.StopExamRecording(curRecId))
         }
         container.examSelfPlayer.stop()
@@ -687,6 +688,7 @@ class ExamController(private val container: AppContainer) {
                 )
             )
         }
+        container.interruptionMonitor.startMonitoring()
         container.coordinator.dispatch(CoordinatorEvent.StartExamRecording(attemptId))
         val deadline = container.clock.elapsedRealtimeMs() + p.item.speakSeconds * 1000L
         practiceTickJob = container.appScope.launch {
@@ -718,6 +720,7 @@ class ExamController(private val container: AppContainer) {
         val p = _ui.value.activePractice ?: return
         val attemptId = p.recordingAttemptId ?: return
         if (p.phase == PracticePhase.RECORDING) {
+            container.interruptionMonitor.stopMonitoring()
             container.coordinator.dispatch(CoordinatorEvent.StopExamRecording(attemptId))
         }
     }
@@ -748,6 +751,7 @@ class ExamController(private val container: AppContainer) {
 
     private fun handlePracticeRecordingSealed(attemptId: String, stopSucceeded: Boolean) {
         practiceTickJob?.cancel()
+        container.interruptionMonitor.stopMonitoring()
         val p = _ui.value.activePractice ?: return
         if (p.recordingAttemptId != attemptId) return
         val f = p.audioFilePath?.let(::File)
@@ -767,6 +771,7 @@ class ExamController(private val container: AppContainer) {
 
     private fun handlePracticeInterrupted(attemptId: String) {
         practiceTickJob?.cancel()
+        container.interruptionMonitor.stopMonitoring()
         _ui.update { st ->
             val p = st.activePractice ?: return@update st
             if (p.recordingAttemptId != attemptId) return@update st

@@ -195,7 +195,7 @@ class SettingsModelPickerTest {
         )
         assertEquals(ExamTurnProcessOutcome.ACTION_REQUIRED, outcome)
         assertEquals(MISSING_MODEL_PROMPT_ZH, store.getPendingJob(jobId)?.lastError)
-        assertEquals(PendingJobStatus.RETRY_WAIT, store.getPendingJob(jobId)?.status)
+        assertEquals(PendingJobStatus.FAILED, store.getPendingJob(jobId)?.status)
         assertEquals(0, fake.dispatchCount)
     }
 }
