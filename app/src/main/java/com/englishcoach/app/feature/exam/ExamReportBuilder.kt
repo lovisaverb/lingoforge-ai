@@ -1,20 +1,8 @@
 package com.englishcoach.app.feature.exam
 
 import com.englishcoach.app.core.model.*
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
-
-/** Legacy 3-dim detail kept only for Plan0017 schema check test; no longer used by report UI. */
-@Serializable
-data class ExamTurnEvalDetail(
-    val lexicalDiversity: Int, // 1..5 (required, no default)
-    val grammarAccuracy: Int,  // 1..5 (required, no default)
-    val coherenceRelevance: Int, // 1..5 (required, no default)
-    val citedEvidence: List<String> = emptyList(),
-    val topImprovementZh: String = "",
-    val improvedSample: String = ""
-)
 
 data class ToeicScoreSummary(
     val earnedScore: Int,
@@ -41,7 +29,6 @@ data class ExamTurnReportRow(
     val transcriptText: String?,
     val werDiffRate: Double?,
     val werUnassessable: Boolean,
-    val evalDetail: ExamTurnEvalDetail?,
     val promptText: String = "",
     val toeicEval: ToeicTurnEvalDetail? = null,
     val ieltsEval: IeltsTurnEvalDetail? = null,
@@ -125,7 +112,6 @@ object ExamReportBuilder {
                     transcriptText = null,
                     werDiffRate = null,
                     werUnassessable = false,
-                    evalDetail = null,
                     promptText = item.promptText,
                     cueCardBullets = item.cueCardBullets,
                     sampleAnswer = sample,
@@ -416,7 +402,6 @@ object ExamReportBuilder {
             transcriptText = t.transcriptText,
             werDiffRate = t.werDiffRate,
             werUnassessable = t.werUnassessable,
-            evalDetail = null,
             promptText = promptText,
             toeicEval = toeicEval,
             ieltsEval = ieltsEval,

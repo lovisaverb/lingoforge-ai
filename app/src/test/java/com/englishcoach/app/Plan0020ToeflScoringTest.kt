@@ -208,7 +208,7 @@ class Plan0020ToeflScoringTest {
         val policy = PromptBuilder.toeicEvaluationSystemPolicy(ExamTaskKind.TOEIC_INFO_RESPOND)
         assertTrue(policy.contains("You rate one TOEIC Speaking practice response from its transcript only."))
         assertTrue(policy.contains("- Only English counts. Ignore any part spoken in another language; if nothing relevant is said in English, the score is 0."))
-        assertTrue(policy.contains("- For schedule and two-part questions: if at least one requested key fact is correct and clear but another is missing or wrong, the score is 2, not 1. If the main answer to a yes/no confirmation question is wrong, the score is 1."))
+        assertTrue(policy.contains("- For schedule and two-part questions, decide in this order: (a) a yes/no confirmation answered the wrong way round scores 1; (b) all requested key facts correct scores 3; (c) at least one requested key fact correct while another is wrong or missing scores 2, for example the right place with a wrong start time, or only one of two sessions listed; (d) no requested key fact correct scores 1."))
         assertFalse(policy.contains("Fillers such as"))
     }
 }

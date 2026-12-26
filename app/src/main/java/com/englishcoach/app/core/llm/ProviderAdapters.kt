@@ -777,10 +777,6 @@ class FakeLlmProvider(
             val okJson = """{"ok":true,"message":"ready"}"""
             return LlmResult.Ok(okJson, okJson, LlmUsage(inputTokens = 12, outputTokens = 8), newUuid())
         }
-        if (request.schemaKind == SchemaKind.EXAM_TURN_EVAL) {
-            val evalJson = """{"lexicalDiversity":4,"grammarAccuracy":4,"coherenceRelevance":4,"citedEvidence":[],"topImprovementZh":"可以多加一個具體例子。","improvedSample":"I usually prefer studying in a quiet library because it helps me focus."}"""
-            return LlmResult.Ok(evalJson, evalJson, LlmUsage(inputTokens = 60, outputTokens = 40), newUuid())
-        }
         if (request.schemaKind == SchemaKind.TOEIC_TURN_EVAL) {
             val toeicJson = """{"score":2,"reasonZh":"已回應題目重點，但細節可以更完整。","nextLevelZh":"加上一個具體原因或例子即可拉高分數。","citedEvidence":[],"improvedSample":"I usually attend about five online meetings each week."}"""
             return LlmResult.Ok(toeicJson, toeicJson, LlmUsage(inputTokens = 60, outputTokens = 40), newUuid())

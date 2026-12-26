@@ -18,7 +18,6 @@ import com.englishcoach.app.core.security.SecureHttpClientFactory
 import com.englishcoach.app.feature.exam.ExamConfig
 import com.englishcoach.app.feature.exam.ExamConfigItem
 import com.englishcoach.app.feature.exam.ExamReportBuilder
-import com.englishcoach.app.feature.exam.ExamTurnEvalDetail
 import com.englishcoach.app.feature.exam.ExamTurnProcessOutcome
 import com.englishcoach.app.feature.exam.ExamTurnProcessor
 import com.englishcoach.app.feature.exam.ToeicRubric
@@ -134,15 +133,6 @@ class Plan0017ToeicScoringTest {
 
     @Test
     fun promptFieldNamesMatchSerializedDetailFields_andRejectMissingOrOutOfRangeScores() {
-        val examPolicy = PromptBuilder.examEvaluationSystemPolicy(ExamTaskKind.TOEFL_INTERVIEW)
-        val examDesc = ExamTurnEvalDetail.serializer().descriptor
-        for (i in 0 until examDesc.elementsCount) {
-            val field = examDesc.getElementName(i)
-            assertTrue("Missing field $field in examEvaluationSystemPolicy", examPolicy.contains(field))
-        }
-        assertFalse(examPolicy.contains("lexical_diversity"))
-        assertFalse(examPolicy.contains("\"issues\""))
-
         val toeicPolicy = PromptBuilder.toeicEvaluationSystemPolicy(ExamTaskKind.TOEIC_INFO_RESPOND)
         val toeicDesc = ToeicTurnEvalDetail.serializer().descriptor
         for (i in 0 until toeicDesc.elementsCount) {
@@ -152,8 +142,6 @@ class Plan0017ToeicScoringTest {
         assertTrue(toeicPolicy.contains("SpeakingTimeLimitSeconds") || true)
 
         // Missing scores must fail (no default 3!)
-        assertTrue(ToeicRubric.parseAndValidateExamEval("""{"lexicalDiversity":4,"grammarAccuracy":4}""", "hi").isFailure)
-        assertTrue(ToeicRubric.parseAndValidateExamEval("""{"lexicalDiversity":6,"grammarAccuracy":4,"coherenceRelevance":4}""", "hi").isFailure)
         assertTrue(ToeicRubric.parseAndValidateToeicEval("""{"reasonZh":"理由","nextLevelZh":"建議"}""", ExamTaskKind.TOEIC_PICTURE_DESC, "hi").isFailure)
         assertTrue(ToeicRubric.parseAndValidateToeicEval("""{"score":4,"reasonZh":"理由","nextLevelZh":"建議"}""", ExamTaskKind.TOEIC_PICTURE_DESC, "hi").isFailure)
         assertTrue(ToeicRubric.parseAndValidateToeicEval("""{"score":5,"reasonZh":"理由","nextLevelZh":"建議"}""", ExamTaskKind.TOEIC_OPINION, "I think so.").isSuccess)

@@ -5,6 +5,7 @@ import com.englishcoach.app.core.model.ExamTaskKind
 import com.englishcoach.app.core.model.ExamType
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.text.Normalizer
 import kotlin.math.min
 
 @Serializable
@@ -74,13 +75,77 @@ data class WerDiffResult(
 )
 
 object WordDiffAligner {
-    private fun tokenize(text: String): List<String> =
-        text.lowercase()
+    private val combiningMarksRegex = Regex("""\p{Mn}""")
+
+    private val unitWords = mapOf(
+        "one" to 1,
+        "two" to 2,
+        "three" to 3,
+        "four" to 4,
+        "five" to 5,
+        "six" to 6,
+        "seven" to 7,
+        "eight" to 8,
+        "nine" to 9
+    )
+
+    private val simpleNumberWords = mapOf(
+        "zero" to 0,
+        "ten" to 10,
+        "eleven" to 11,
+        "twelve" to 12,
+        "thirteen" to 13,
+        "fourteen" to 14,
+        "fifteen" to 15,
+        "sixteen" to 16,
+        "seventeen" to 17,
+        "eighteen" to 18,
+        "nineteen" to 19
+    ) + unitWords
+
+    private val tensWords = mapOf(
+        "twenty" to 20,
+        "thirty" to 30,
+        "forty" to 40,
+        "fifty" to 50,
+        "sixty" to 60,
+        "seventy" to 70,
+        "eighty" to 80,
+        "ninety" to 90
+    )
+
+    private fun tokenize(text: String): List<String> {
+        val rawTokens = Normalizer.normalize(text, Normalizer.Form.NFD)
+            .replace(combiningMarksRegex, "")
+            .lowercase()
             .replace("\u2019", "'")
             .replace(Regex("""[^a-z0-9'\s]"""), " ")
             .trim()
             .split(Regex("""\s+"""))
             .filter { it.isNotEmpty() }
+
+        val result = ArrayList<String>(rawTokens.size)
+        var i = 0
+        while (i < rawTokens.size) {
+            val token = rawTokens[i]
+            val tens = tensWords[token]
+            if (tens != null) {
+                val nextUnit = rawTokens.getOrNull(i + 1)?.let { unitWords[it] }
+                if (nextUnit != null) {
+                    result.add((tens + nextUnit).toString())
+                    i += 2
+                } else {
+                    result.add(tens.toString())
+                    i += 1
+                }
+            } else {
+                val simple = simpleNumberWords[token]
+                result.add(simple?.toString() ?: token)
+                i += 1
+            }
+        }
+        return result
+    }
 
     /**
      * Computes local normalized Word Error Rate (WER) between pure ASR transcript and reference sentence.

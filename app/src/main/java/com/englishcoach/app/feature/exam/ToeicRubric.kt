@@ -64,7 +64,7 @@ object ToeicRubric {
         ToeicRubricLevel(
             1,
             "Does not answer the question effectively; relevant information is not conveyed.",
-            "沒有有效回答問題，沒說出需要的資訊"
+            "有用英文回答這一題，但答錯了，或沒說出需要的資訊"
         ),
         ToeicRubricLevel(
             0,
@@ -273,26 +273,5 @@ object ToeicRubric {
         return cleaned.contains("\"lexicalDiversity\"") ||
             cleaned.contains("\"grammarAccuracy\"") ||
             cleaned.contains("\"coherenceRelevance\"")
-    }
-
-    fun parseAndValidateExamEval(
-        rawJson: String,
-        transcript: String
-    ): Result<ExamTurnEvalDetail> {
-        val cleaned = extractJsonObject(rawJson)
-        val parsed = runCatching { strictJson.decodeFromString<ExamTurnEvalDetail>(cleaned) }.getOrElse {
-            return Result.failure(IllegalArgumentException("無法解析考試評分 JSON"))
-        }
-        val scores = listOf(parsed.lexicalDiversity, parsed.grammarAccuracy, parsed.coherenceRelevance)
-        if (scores.any { it !in 1..5 }) {
-            return Result.failure(IllegalArgumentException("評分維度超出範圍 (1..5)"))
-        }
-        return Result.success(
-            parsed.copy(
-                citedEvidence = filterVerifiedQuotes(parsed.citedEvidence, transcript),
-                topImprovementZh = parsed.topImprovementZh.trim(),
-                improvedSample = parsed.improvedSample.trim()
-            )
-        )
     }
 }
