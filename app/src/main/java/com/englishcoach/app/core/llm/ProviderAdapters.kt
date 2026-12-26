@@ -121,7 +121,6 @@ internal fun buildJsonSchemaObject(kind: SchemaKind): JsonObject = when (kind) {
     SchemaKind.TOEIC_TURN_EVAL -> buildJsonObject {
         put("type", "object")
         putJsonObject("properties") {
-            putJsonObject("score") { put("type", "integer") }
             putJsonObject("reasonZh") { put("type", "string") }
             putJsonObject("nextLevelZh") { put("type", "string") }
             putJsonObject("citedEvidence") {
@@ -129,9 +128,10 @@ internal fun buildJsonSchemaObject(kind: SchemaKind): JsonObject = when (kind) {
                 putJsonObject("items") { put("type", "string") }
             }
             putJsonObject("improvedSample") { put("type", "string") }
+            putJsonObject("score") { put("type", "integer") }
         }
         putJsonArray("required") {
-            add("score"); add("reasonZh"); add("nextLevelZh"); add("citedEvidence"); add("improvedSample")
+            add("reasonZh"); add("nextLevelZh"); add("citedEvidence"); add("improvedSample"); add("score")
         }
         put("additionalProperties", false)
     }
