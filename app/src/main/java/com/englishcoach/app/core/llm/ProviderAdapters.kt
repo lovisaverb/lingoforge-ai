@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -163,6 +164,146 @@ internal fun buildJsonSchemaObject(kind: SchemaKind): JsonObject = when (kind) {
     }
 }
 
+internal fun WebSource.displayDomain(): String {
+    val parsed = url.trim().toHttpUrlOrNull() ?: return url
+    return parsed.host.removePrefix("www.")
+}
+
+private fun filterHttpSources(rawSources: List<WebSource>, maxCount: Int?): List<WebSource> {
+    val seen = LinkedHashSet<String>()
+    val result = mutableListOf<WebSource>()
+    for (source in rawSources) {
+        val trimmedUrl = source.url.trim()
+        val parsed = trimmedUrl.toHttpUrlOrNull() ?: continue
+        val scheme = parsed.scheme.lowercase()
+        if (scheme != "http" && scheme != "https") continue
+        if (!seen.add(trimmedUrl)) continue
+        result += WebSource(url = trimmedUrl, title = source.title.trim())
+        if (maxCount != null && result.size >= maxCount) break
+    }
+    return result
+}
+
+internal fun parseGeminiWebResearchResponse(
+    raw: String,
+    attemptId: String,
+    json: Json = Json { ignoreUnknownKeys = true }
+): LlmResult<WebResearch> {
+    val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+        ?: return LlmResult.SchemaInvalid(null, "無法解析 Gemini 搜尋回應 JSON", attemptId)
+
+    val usageObj = root["usageMetadata"]?.jsonObject
+    val usage = LlmUsage(
+        inputTokens = usageObj?.get("promptTokenCount")?.jsonPrimitive?.intOrNull,
+        cachedTokens = usageObj?.get("cachedContentTokenCount")?.jsonPrimitive?.intOrNull,
+        outputTokens = usageObj?.get("candidatesTokenCount")?.jsonPrimitive?.intOrNull,
+        thinkingTokens = usageObj?.get("thoughtsTokenCount")?.jsonPrimitive?.intOrNull
+    )
+
+    val cand = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+        ?: return LlmResult.Blocked("Gemini 未回傳候選內容（可能遭安全過濾）", attemptId)
+    val finish = cand["finishReason"]?.jsonPrimitive?.contentOrNull ?: ""
+    if (finish == "SAFETY" || finish == "RECITATION" || finish == "PROHIBITED_CONTENT") {
+        return LlmResult.Blocked("Gemini 安全過濾觸發 ($finish)", attemptId)
+    }
+    if (finish == "MAX_TOKENS") {
+        return LlmResult.Truncated("Gemini 輸出達到 MAX_TOKENS 截斷", attemptId)
+    }
+    val text = cand["content"]?.jsonObject?.get("parts")?.jsonArray
+        ?.filter { it.jsonObject["thought"]?.jsonPrimitive?.booleanOrNull != true }
+        ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
+        ?.joinToString("")
+        .orEmpty()
+    if (text.isBlank()) {
+        return LlmResult.SchemaInvalid(null, "Gemini 搜尋回傳內容為空", attemptId)
+    }
+
+    val grounding = cand["groundingMetadata"]?.jsonObject
+    val rawSources = grounding?.get("groundingChunks")?.jsonArray.orEmpty().mapNotNull { chunk ->
+        val web = chunk.jsonObject["web"]?.jsonObject ?: return@mapNotNull null
+        val uri = web["uri"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val title = web["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        WebSource(url = uri, title = title)
+    }
+    val sources = filterHttpSources(rawSources, maxCount = null)
+    val searchEntryPointHtml = grounding?.get("searchEntryPoint")?.jsonObject
+        ?.get("renderedContent")?.jsonPrimitive?.contentOrNull
+    return LlmResult.Ok(
+        value = WebResearch(
+            notes = text,
+            sources = sources,
+            searchEntryPointHtml = searchEntryPointHtml,
+            viewOnly = true
+        ),
+        rawJson = "",
+        usage = usage,
+        attemptRequestId = attemptId
+    )
+}
+
+internal fun parseXaiWebResearchResponse(
+    raw: String,
+    attemptId: String,
+    json: Json = Json { ignoreUnknownKeys = true }
+): LlmResult<WebResearch> {
+    val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
+        ?: return LlmResult.SchemaInvalid(null, "非 JSON 回應", attemptId)
+
+    val status = root["status"]?.jsonPrimitive?.contentOrNull
+    if (status == "incomplete") {
+        return LlmResult.Truncated("輸出遭截斷", attemptId)
+    }
+
+    val usageObj = root["usage"]?.jsonObject
+    val costTicks = usageObj?.get("cost_in_usd_ticks")?.jsonPrimitive
+    val exactCostUsd = costTicks?.longOrNull?.let { it / 10_000_000_000.0 }
+        ?: costTicks?.doubleOrNull?.let { it / 10_000_000_000.0 }
+    val usage = LlmUsage(
+        inputTokens = usageObj?.get("input_tokens")?.jsonPrimitive?.intOrNull
+            ?: usageObj?.get("prompt_tokens")?.jsonPrimitive?.intOrNull,
+        outputTokens = usageObj?.get("output_tokens")?.jsonPrimitive?.intOrNull
+            ?: usageObj?.get("completion_tokens")?.jsonPrimitive?.intOrNull,
+        exactCostUsd = exactCostUsd
+    )
+
+    val textBuilder = StringBuilder()
+    val rawSources = mutableListOf<WebSource>()
+    val outputs = root["output"]?.jsonArray.orEmpty()
+    for (outItem in outputs) {
+        val obj = runCatching { outItem.jsonObject }.getOrNull() ?: continue
+        if (obj["type"]?.jsonPrimitive?.contentOrNull != "message") continue
+        val contents = obj["content"]?.jsonArray.orEmpty()
+        for (contentItem in contents) {
+            val cObj = runCatching { contentItem.jsonObject }.getOrNull() ?: continue
+            cObj["text"]?.jsonPrimitive?.contentOrNull?.let { textBuilder.append(it) }
+            val annotations = cObj["annotations"]?.jsonArray.orEmpty()
+            for (annItem in annotations) {
+                val ann = runCatching { annItem.jsonObject }.getOrNull() ?: continue
+                if (ann["type"]?.jsonPrimitive?.contentOrNull != "url_citation") continue
+                val url = ann["url"]?.jsonPrimitive?.contentOrNull ?: continue
+                val title = ann["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                rawSources += WebSource(url = url, title = title)
+            }
+        }
+    }
+    val text = textBuilder.toString()
+    if (text.isBlank()) {
+        return LlmResult.SchemaInvalid(null, "Grok 搜尋回覆空白", attemptId)
+    }
+    val sources = filterHttpSources(rawSources, maxCount = 8)
+    return LlmResult.Ok(
+        value = WebResearch(
+            notes = text,
+            sources = sources,
+            searchEntryPointHtml = null,
+            viewOnly = false
+        ),
+        rawJson = text,
+        usage = usage,
+        attemptRequestId = attemptId
+    )
+}
+
 class GeminiProvider(
     private val httpClientFactory: (timeoutSec: Long) -> OkHttpClient,
     private val originGuard: AuthorizedOriginGuard,
@@ -290,6 +431,70 @@ class GeminiProvider(
         }
         return LlmResult.Ok(text, text, usage, attemptId)
     }
+
+    override suspend fun researchWeb(request: LlmRequest, apiKey: String): LlmResult<WebResearch> =
+        withContext(Dispatchers.IO) {
+            val attemptId = newUuid()
+            val rawUrl = "$baseHostUrl/v1beta/models/$GEMINI_WEB_RESEARCH_MODEL:generateContent"
+            val url = try {
+                originGuard.authorize(
+                    ProviderId.GEMINI,
+                    DataCategory.CHAT_TEXT,
+                    rawUrl,
+                    consentChecker
+                )
+            } catch (e: OriginAuthorizationException) {
+                return@withContext LlmResult.AuthError(e.message ?: "未授權來源", attemptId)
+            }
+
+            val bodyJson = buildJsonObject {
+                putJsonObject("systemInstruction") {
+                    putJsonArray("parts") { addJsonObject { put("text", request.systemPolicy) } }
+                }
+                putJsonArray("contents") {
+                    addJsonObject {
+                        put("role", "user")
+                        putJsonArray("parts") { addJsonObject { put("text", request.userPayload) } }
+                    }
+                }
+                putJsonArray("tools") {
+                    addJsonObject { putJsonObject("google_search") {} }
+                }
+            }
+
+            val req = Request.Builder()
+                .url(url)
+                .header("x-goog-api-key", apiKey)
+                .post(json.encodeToString(bodyJson).toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            try {
+                httpClientFactory(90L).newCall(req).execute().use { resp ->
+                    val respText = resp.body.string()
+                    when {
+                        resp.code == 401 || resp.code == 403 ->
+                            LlmResult.AuthError("Gemini API Key 無效或無權限", attemptId, resp.code)
+                        resp.code == 429 -> {
+                            val retryAfter = resp.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 15L)
+                            LlmResult.RateLimited(retryAfter, GEMINI_WEB_SEARCH_429_MESSAGE_ZH, attemptId, resp.code)
+                        }
+                        resp.code == 503 || resp.code == 529 -> {
+                            val retryAfter = resp.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 15L)
+                            LlmResult.RateLimited(retryAfter, "Gemini 限流或過載 (${resp.code})", attemptId, resp.code)
+                        }
+                        !resp.isSuccessful ->
+                            LlmResult.NetworkError("HTTP ${resp.code}: $respText", attemptId, resp.code)
+                        else -> parseGeminiWebResearchResponse(respText, attemptId, json)
+                    }
+                }
+            } catch (e: RedirectBlockedException) {
+                LlmResult.RedirectBlocked(e.message ?: "跨站轉址已阻擋", attemptId)
+            } catch (e: InterruptedIOException) {
+                LlmResult.OutcomeUnknown("請求逾時（遠端可能已受理並計費）: ${e.message}", attemptId)
+            } catch (e: Throwable) {
+                LlmResult.NetworkError(e.message ?: "網路錯誤", attemptId)
+            }
+        }
 
     override suspend fun transcribeAudio(
         audioFile: File,
@@ -575,6 +780,66 @@ class OpenAiCompatProvider(
         }
     }
 
+    override suspend fun researchWeb(request: LlmRequest, apiKey: String): LlmResult<WebResearch> =
+        withContext(Dispatchers.IO) {
+            val attemptId = newUuid()
+            if (providerId != ProviderId.XAI) {
+                return@withContext LlmResult.AuthError("${providerId.name} 不支援上網查資料", attemptId)
+            }
+            val base = baseUrlProvider().trimEnd('/')
+            val endpoint = "$base/v1/responses"
+            val url = try {
+                originGuard.authorize(
+                    providerId,
+                    DataCategory.CHAT_TEXT,
+                    endpoint,
+                    consentChecker
+                )
+            } catch (e: OriginAuthorizationException) {
+                return@withContext LlmResult.AuthError(e.message ?: "未授權來源", attemptId)
+            }
+
+            val bodyObj = buildJsonObject {
+                put("model", XAI_WEB_RESEARCH_MODEL)
+                put("instructions", request.systemPolicy)
+                putJsonArray("input") {
+                    addJsonObject {
+                        put("role", "user")
+                        put("content", request.userPayload)
+                    }
+                }
+                putJsonArray("tools") {
+                    addJsonObject { put("type", "web_search") }
+                }
+                putJsonArray("include") { add("no_inline_citations") }
+                put("store", false)
+            }
+
+            try {
+                val exec = executeCompatCall(
+                    url = url,
+                    apiKey = apiKey,
+                    timeoutSec = 60L,
+                    bodyObj = bodyObj
+                )
+                when {
+                    exec.code == 401 || exec.code == 403 ->
+                        LlmResult.AuthError("API Key 無效 (${exec.code})", attemptId, exec.code)
+                    exec.code == 429 || exec.code == 503 || exec.code == 529 ->
+                        LlmResult.RateLimited(exec.retryAfterSeconds, "限流 (${exec.code})", attemptId, exec.code)
+                    !exec.isSuccessful ->
+                        LlmResult.NetworkError("HTTP ${exec.code}: ${exec.body}", attemptId, exec.code)
+                    else -> parseXaiWebResearchResponse(exec.body, attemptId, json)
+                }
+            } catch (e: RedirectBlockedException) {
+                LlmResult.RedirectBlocked(e.message ?: "跨站轉址已阻擋", attemptId)
+            } catch (e: InterruptedIOException) {
+                LlmResult.OutcomeUnknown("請求逾時: ${e.message}", attemptId)
+            } catch (e: Throwable) {
+                LlmResult.NetworkError(e.message ?: "網路錯誤", attemptId)
+            }
+        }
+
     override suspend fun transcribeAudio(
         audioFile: File,
         mimeType: String,
@@ -841,10 +1106,25 @@ class LlmRequestExecutor(
         provider: LlmProvider,
         request: LlmRequest,
         apiKey: String
-    ): LlmResult<String> {
+    ): LlmResult<String> = executeGenericWithLedger(request) {
+        provider.generateRawStructured(request, apiKey)
+    }
+
+    suspend fun executeWebResearchWithLedger(
+        provider: LlmProvider,
+        request: LlmRequest,
+        apiKey: String
+    ): LlmResult<WebResearch> = executeGenericWithLedger(request) {
+        provider.researchWeb(request, apiKey)
+    }
+
+    private suspend fun <T> executeGenericWithLedger(
+        request: LlmRequest,
+        call: suspend () -> LlmResult<T>
+    ): LlmResult<T> {
         var attempt = 0
         while (true) {
-            val res = provider.generateRawStructured(request, apiKey)
+            val res = call()
             recordLedger(request, res)
             if (res is LlmResult.RateLimited && attempt < 1) {
                 attempt++
@@ -863,10 +1143,14 @@ class LlmRequestExecutor(
         recordLedger(request, result)
     }
 
-    private suspend fun recordLedger(request: LlmRequest, res: LlmResult<String>) {
+    private suspend fun <T> recordLedger(request: LlmRequest, res: LlmResult<T>) {
         val entry = when (res) {
             is LlmResult.Ok -> {
-                val (cost, unknown) = PricingEstimator.estimateUsd(request.providerId, request.modelId, res.usage)
+                val (cost, unknown) = when {
+                    res.usage.exactCostUsd != null -> res.usage.exactCostUsd to false
+                    request.operationType == WEB_RESEARCH_OPERATION_TYPE -> null to true
+                    else -> PricingEstimator.estimateUsd(request.providerId, request.modelId, res.usage)
+                }
                 ApiUsageEntry(
                     attemptRequestId = res.attemptRequestId,
                     logicalOperationKey = request.logicalOperationKey,

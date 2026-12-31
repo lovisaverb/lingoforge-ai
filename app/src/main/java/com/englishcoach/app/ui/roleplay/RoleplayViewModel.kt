@@ -6,19 +6,235 @@ import com.englishcoach.app.core.audio.CoordinatorEvent
 import com.englishcoach.app.core.data.CoachStore
 import com.englishcoach.app.core.security.AppPreferencesState
 import com.englishcoach.app.core.domain.DiffSegment
+import com.englishcoach.app.core.domain.EvalFailureMessages
+import com.englishcoach.app.core.domain.RESEARCH_NOTES_MAX_CHARS
+import com.englishcoach.app.core.domain.ResearchVerdictResult
+import com.englishcoach.app.core.domain.RoleplayEngine
 import com.englishcoach.app.core.domain.RoleplaySubmitResult
 import com.englishcoach.app.core.domain.SpeakingHelpSuggestion
 import com.englishcoach.app.core.domain.TextDiffEngine
+import com.englishcoach.app.core.domain.clampResearchNotes
 import com.englishcoach.app.core.domain.isSameNormalizedSentence
+import com.englishcoach.app.core.domain.parseResearchVerdict
+import com.englishcoach.app.core.llm.GEMINI_WEB_SEARCH_429_MESSAGE_ZH
+import com.englishcoach.app.core.llm.LlmProvider
 import com.englishcoach.app.core.llm.LlmResult
+import com.englishcoach.app.core.llm.WebResearch
 import com.englishcoach.app.core.model.*
 import com.englishcoach.app.core.security.CredentialSlotState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+
+enum class PersonaResearchPhase {
+    FORM,
+    LOADING,
+    RESULT
+}
+
+data class PersonaResearchUiState(
+    val availableProviders: List<ProviderId> = emptyList(),
+    val selectedProvider: ProviderId? = null,
+    val useWebResearch: Boolean = false,
+    val phase: PersonaResearchPhase = PersonaResearchPhase.FORM,
+    val result: WebResearch? = null,
+    val editableNotes: String = "",
+    val notesTruncated: Boolean = false,
+    val errorMessage: String? = null
+)
+
+internal fun webResearchErrorMessage(res: LlmResult<*>): String =
+    if (res is LlmResult.RateLimited && res.message == GEMINI_WEB_SEARCH_429_MESSAGE_ZH) {
+        GEMINI_WEB_SEARCH_429_MESSAGE_ZH
+    } else {
+        EvalFailureMessages.fromLlmResult(res)
+    }
+
+internal class PersonaWebResearchManager(
+    private val scope: CoroutineScope,
+    private val engine: RoleplayEngine,
+    private val onStateChange: (PersonaResearchUiState) -> Unit
+) {
+    private var current = PersonaResearchUiState()
+    private var activeJob: Job? = null
+    private var generation: Long = 0L
+
+    val state: PersonaResearchUiState
+        get() = current
+
+    private fun emit(next: PersonaResearchUiState) {
+        current = next
+        onStateChange(next)
+    }
+
+    fun prepare(availableProviders: List<ProviderId>) {
+        cancelInFlight()
+        val ordered = listOf(ProviderId.XAI, ProviderId.GEMINI).filter { it in availableProviders }
+        emit(
+            PersonaResearchUiState(
+                availableProviders = ordered,
+                selectedProvider = ordered.firstOrNull(),
+                useWebResearch = false,
+                phase = PersonaResearchPhase.FORM
+            )
+        )
+    }
+
+    fun setUseWebResearch(enabled: Boolean) {
+        if (enabled && current.availableProviders.isEmpty()) return
+        emit(current.copy(useWebResearch = enabled, errorMessage = null))
+    }
+
+    fun selectProvider(providerId: ProviderId) {
+        if (providerId !in current.availableProviders) return
+        emit(current.copy(selectedProvider = providerId, errorMessage = null))
+    }
+
+    fun updateEditableNotes(newNotes: String) {
+        if (current.result?.viewOnly == true) return
+        val truncated = newNotes.length > RESEARCH_NOTES_MAX_CHARS
+        val clamped = if (truncated) newNotes.take(RESEARCH_NOTES_MAX_CHARS) else newNotes
+        emit(current.copy(editableNotes = clamped, notesTruncated = truncated))
+    }
+
+    fun start(
+        universeOrScene: String,
+        extraHint: String,
+        provider: LlmProvider,
+        apiKey: String,
+        isEditMode: Boolean = false
+    ) {
+        cancelInFlight()
+        val myGen = generation
+        emit(
+            current.copy(
+                selectedProvider = provider.providerId,
+                phase = PersonaResearchPhase.LOADING,
+                result = null,
+                errorMessage = null
+            )
+        )
+        activeJob = scope.launch {
+            val res = engine.researchWithWeb(
+                universeOrScene = universeOrScene,
+                extraHint = extraHint,
+                provider = provider,
+                apiKey = apiKey
+            )
+            if (generation != myGen) return@launch
+            activeJob = null
+            when (res) {
+                is LlmResult.Ok -> {
+                    val value = res.value
+                    when (val verdict = parseResearchVerdict(value.notes, viewOnly = value.viewOnly)) {
+                        ResearchVerdictResult.NotFound -> {
+                            val msg = if (isEditMode) {
+                                "查不到這個作品或場景的可靠資料。請確認書名和作者，或自己修改背景設定。"
+                            } else {
+                                "查不到這個作品或場景的可靠資料。請確認書名和作者，或取消勾選『上網查資料』，自己寫補充情境。"
+                            }
+                            emit(
+                                current.copy(
+                                    phase = PersonaResearchPhase.FORM,
+                                    result = null,
+                                    editableNotes = "",
+                                    notesTruncated = false,
+                                    errorMessage = msg
+                                )
+                            )
+                        }
+                        is ResearchVerdictResult.Found -> {
+                            if (value.viewOnly) {
+                                emit(
+                                    current.copy(
+                                        phase = PersonaResearchPhase.RESULT,
+                                        result = value,
+                                        editableNotes = "",
+                                        notesTruncated = false,
+                                        errorMessage = null
+                                    )
+                                )
+                            } else {
+                                val (clamped, truncated) = clampResearchNotes(verdict.displayNotes)
+                                emit(
+                                    current.copy(
+                                        phase = PersonaResearchPhase.RESULT,
+                                        result = value.copy(notes = verdict.displayNotes),
+                                        editableNotes = clamped,
+                                        notesTruncated = truncated,
+                                        errorMessage = null
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                else -> emit(
+                    current.copy(
+                        phase = PersonaResearchPhase.FORM,
+                        result = null,
+                        errorMessage = webResearchErrorMessage(res)
+                    )
+                )
+            }
+        }
+    }
+
+    fun showBuildErrorInPlace(message: String) {
+        emit(current.copy(errorMessage = message))
+    }
+
+    fun showError(message: String) {
+        emit(current.copy(phase = PersonaResearchPhase.FORM, errorMessage = message))
+    }
+
+    fun cancel() {
+        cancelInFlight()
+        emit(
+            current.copy(
+                phase = PersonaResearchPhase.FORM,
+                result = null,
+                errorMessage = null
+            )
+        )
+    }
+
+    fun returnToForm() {
+        cancelInFlight()
+        emit(
+            current.copy(
+                phase = PersonaResearchPhase.FORM,
+                result = null,
+                editableNotes = "",
+                notesTruncated = false,
+                errorMessage = null
+            )
+        )
+    }
+
+    fun reset() {
+        cancelInFlight()
+        emit(PersonaResearchUiState())
+    }
+
+    fun safeNotesForGeneration(candidate: String?): Pair<String?, Boolean> {
+        val isViewOnly = current.result?.viewOnly == true
+        if (isViewOnly) return null to true
+        val cleaned = candidate?.let { clampResearchNotes(it).first }?.takeIf { it.isNotBlank() }
+        return cleaned to false
+    }
+
+    private fun cancelInFlight() {
+        generation++
+        activeJob?.cancel()
+        activeJob = null
+    }
+}
 
 const val MAX_PERSONAS = 7
 
@@ -119,6 +335,7 @@ data class RoleplayUiState(
     val showBuilderSheet: Boolean = false,
     val editingPersona: PersonaCard? = null,
     val isGeneratingPersona: Boolean = false,
+    val research: PersonaResearchUiState = PersonaResearchUiState(),
     val pendingDeletePersona: PersonaCard? = null,
     val showSpeakingHelpSheet: Boolean = false,
     val helpSuggestions: List<SpeakingHelpSuggestion> = emptyList(),
@@ -137,6 +354,11 @@ class RoleplayController(private val container: AppContainer) {
     private val json = Json { ignoreUnknownKeys = true }
     private val _ui = MutableStateFlow(RoleplayUiState())
     val ui: StateFlow<RoleplayUiState> = _ui.asStateFlow()
+    private val researchManager = PersonaWebResearchManager(
+        scope = container.appScope,
+        engine = container.roleplayEngine,
+        onStateChange = { next -> _ui.update { it.copy(research = next) } }
+    )
 
     init {
         refreshPersonas()
@@ -539,12 +761,14 @@ class RoleplayController(private val container: AppContainer) {
 
     fun openBuilderSheet(open: Boolean) {
         if (!open) {
+            researchManager.reset()
             _ui.update { it.copy(showBuilderSheet = false) }
             return
         }
         container.appScope.launch {
             val currentList = container.store.listPersonas()
             if (currentList.size >= MAX_PERSONAS) {
+                researchManager.reset()
                 _ui.update {
                     it.copy(
                         personas = currentList,
@@ -553,9 +777,62 @@ class RoleplayController(private val container: AppContainer) {
                     )
                 }
             } else {
+                val providers = listAvailableWebResearchProviders()
+                researchManager.prepare(providers)
                 _ui.update { it.copy(personas = currentList, showBuilderSheet = true, statusBanner = null) }
             }
         }
+    }
+
+    fun setUseWebResearch(enabled: Boolean) {
+        researchManager.setUseWebResearch(enabled)
+    }
+
+    fun selectResearchProvider(providerId: ProviderId) {
+        researchManager.selectProvider(providerId)
+    }
+
+    fun updateResearchNotes(notes: String) {
+        researchManager.updateEditableNotes(notes)
+    }
+
+    fun startWebResearch(
+        universe: String,
+        extraHint: String
+    ) {
+        container.appScope.launch {
+            val available = listAvailableWebResearchProviders()
+            if (available.isEmpty()) {
+                researchManager.showError("要先在設定頁存 Grok 或 Gemini 金鑰")
+                return@launch
+            }
+            val requested = researchManager.state.selectedProvider?.takeIf { it in available }
+                ?: available.first()
+            val apiKey = (container.vault.getSlotState(requested) as? CredentialSlotState.Valid)?.apiKey
+            if (apiKey == null) {
+                researchManager.showError("要先在設定頁存 Grok 或 Gemini 金鑰")
+                return@launch
+            }
+            val prefs = container.preferences.current()
+            if (!prefs.isDataAuthorized(requested, DataCategory.CHAT_TEXT)) {
+                container.preferences.setDataCategoryConsent(requested, DataCategory.CHAT_TEXT, true)
+            }
+            researchManager.start(
+                universeOrScene = universe.trim(),
+                extraHint = extraHint.trim(),
+                provider = container.providerFor(requested),
+                apiKey = apiKey,
+                isEditMode = _ui.value.editingPersona != null
+            )
+        }
+    }
+
+    fun cancelWebResearch() {
+        researchManager.cancel()
+    }
+
+    fun returnToResearchForm() {
+        researchManager.returnToForm()
     }
 
     fun requestDeletePersona(persona: PersonaCard) {
@@ -587,14 +864,20 @@ class RoleplayController(private val container: AppContainer) {
     }
 
     fun openEditPersona(persona: PersonaCard) {
-        _ui.update { it.copy(editingPersona = persona, showBuilderSheet = false) }
+        container.appScope.launch {
+            val providers = listAvailableWebResearchProviders()
+            researchManager.prepare(providers)
+            _ui.update { it.copy(editingPersona = persona, showBuilderSheet = false) }
+        }
     }
 
     fun closeEditPersona() {
+        researchManager.reset()
         _ui.update { it.copy(editingPersona = null) }
     }
 
     fun saveEditedPersona(updated: PersonaCard) {
+        researchManager.reset()
         container.appScope.launch {
             val stamped = updated.copy(updatedAtEpochMs = container.clock.nowEpochMs())
             container.store.upsertPersona(stamped)
@@ -620,11 +903,13 @@ class RoleplayController(private val container: AppContainer) {
         voiceId: String,
         accentTag: String,
         overrideVoiceGender: VoiceGender? = null,
-        overrideVoiceAge: VoiceAge? = null
+        overrideVoiceAge: VoiceAge? = null,
+        researchNotes: String? = null
     ) {
         container.appScope.launch {
             if (!canCreateMorePersonas(container.store)) {
                 val currentList = container.store.listPersonas()
+                researchManager.reset()
                 _ui.update {
                     it.copy(
                         personas = currentList,
@@ -646,14 +931,25 @@ class RoleplayController(private val container: AppContainer) {
                 _ui.update { it.copy(statusBanner = com.englishcoach.app.core.llm.MISSING_MODEL_PROMPT_ZH) }
                 return@launch
             }
+            val (safeNotes, wasViewOnly) = researchManager.safeNotesForGeneration(researchNotes)
             _ui.update { it.copy(isGeneratingPersona = true) }
             val res = container.roleplayEngine.generatePersonaCardWithAi(
-                universe, userRole, aiRole, extraHint, speechStyle, container.providerFor(pid), prefs.activeLlmModel, key
+                universeOrScene = universe,
+                userRole = userRole,
+                aiRole = aiRole,
+                extraHint = extraHint,
+                speechStyle = speechStyle,
+                provider = container.providerFor(pid),
+                modelId = prefs.activeLlmModel,
+                apiKey = key,
+                researchNotes = safeNotes,
+                researchNotesViewOnly = wasViewOnly
             )
             when (res) {
                 is LlmResult.Ok -> {
                     if (!canCreateMorePersonas(container.store)) {
                         val latestList = container.store.listPersonas()
+                        researchManager.reset()
                         _ui.update {
                             it.copy(
                                 personas = latestList,
@@ -674,15 +970,24 @@ class RoleplayController(private val container: AppContainer) {
                     container.store.upsertPersona(customized)
                     container.store.markPersonaVoiceInferred(customized.uuid)
                     refreshPersonas()
+                    researchManager.reset()
                     _ui.update { it.copy(isGeneratingPersona = false, showBuilderSheet = false) }
                     openPersonaChat(customized)
                 }
-                else -> _ui.update { it.copy(isGeneratingPersona = false, statusBanner = "AI 生成角色失敗") }
+                else -> {
+                    val reason = EvalFailureMessages.fromLlmResult(res).ifBlank { "AI 生成角色失敗" }
+                    val msg = "AI 生成角色失敗：$reason"
+                    if (researchManager.state.phase == PersonaResearchPhase.RESULT) {
+                        researchManager.showBuildErrorInPlace(msg)
+                    }
+                    _ui.update { it.copy(isGeneratingPersona = false, statusBanner = msg) }
+                }
             }
         }
     }
 
     fun saveCustomPersonaDirect(card: PersonaCard) {
+        researchManager.reset()
         container.appScope.launch {
             if (!canCreateMorePersonas(container.store)) {
                 val currentList = container.store.listPersonas()
@@ -724,6 +1029,11 @@ class RoleplayController(private val container: AppContainer) {
     fun clearBanner() {
         _ui.update { it.copy(statusBanner = null) }
     }
+
+    private suspend fun listAvailableWebResearchProviders(): List<ProviderId> =
+        listOf(ProviderId.XAI, ProviderId.GEMINI).filter {
+            container.vault.getSlotState(it) is CredentialSlotState.Valid
+        }
 
     private suspend fun listOtherValidLlmProviders(current: ProviderId): List<ProviderId> {
         val candidates = listOf(ProviderId.GEMINI, ProviderId.OPENAI, ProviderId.ANTHROPIC, ProviderId.KIMI, ProviderId.DEEPSEEK, ProviderId.XAI)

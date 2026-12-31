@@ -1,5 +1,10 @@
 package com.englishcoach.app.ui.roleplay
 
+import android.content.Intent
+import android.net.Uri
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,12 +26,14 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -36,14 +43,22 @@ import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.englishcoach.app.core.domain.EvalFailCode
+import com.englishcoach.app.core.domain.RESEARCH_NOTES_MAX_CHARS
 import com.englishcoach.app.core.domain.SpeakingHelpSuggestion
+import com.englishcoach.app.core.domain.applyResearchNotesToLore
 import com.englishcoach.app.core.domain.isSameNormalizedSentence
+import com.englishcoach.app.core.llm.displayDomain
+import com.englishcoach.app.core.llm.displayLabel
 import com.englishcoach.app.core.model.*
 import com.englishcoach.app.ui.components.CrossProviderSwitchDialog
 import com.englishcoach.app.ui.components.ExpandableOverlayInputBar
@@ -93,12 +108,19 @@ fun RoleplayRoute(
         PersonaBuilderDialog(
             editingPersona = state.editingPersona,
             isGenerating = state.isGeneratingPersona,
+            research = state.research,
             onDismiss = {
                 controller.openBuilderSheet(false)
                 controller.closeEditPersona()
             },
-            onGenerateAi = { u, ur, ar, h, st, tp, vid, acc, vg, va ->
-                controller.generateAndSavePersona(u, ur, ar, h, st, tp, vid, acc, vg, va)
+            onToggleUseWebResearch = { controller.setUseWebResearch(it) },
+            onSelectResearchProvider = { controller.selectResearchProvider(it) },
+            onUpdateResearchNotes = { controller.updateResearchNotes(it) },
+            onStartResearch = { u, h -> controller.startWebResearch(u, h) },
+            onCancelResearch = { controller.cancelWebResearch() },
+            onReturnToResearchForm = { controller.returnToResearchForm() },
+            onGenerateAi = { u, ur, ar, h, st, tp, vid, acc, vg, va, notes ->
+                controller.generateAndSavePersona(u, ur, ar, h, st, tp, vid, acc, vg, va, notes)
             },
             onSaveManual = { controller.saveCustomPersonaDirect(it) },
             onSaveEdit = { controller.saveEditedPersona(it) }
@@ -880,26 +902,83 @@ private fun UserChatBubble(
     }
 }
 
+private fun openExternalHttpUrl(context: android.content.Context, rawUrl: String) {
+    val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return
+    val scheme = parsed.scheme.lowercase()
+    if (scheme != "http" && scheme != "https") return
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl.trim())))
+    }
+}
+
+private fun researchProviderHintZh(provider: ProviderId?): String = when (provider) {
+    ProviderId.XAI -> "查一次約 10–20 秒、0.06 美元，可修改後存進卡片。填寫的內容會送給 Grok（xAI）。"
+    ProviderId.GEMINI -> "查一次約 30–45 秒；只能看，不能存；要用的內容請自己寫進補充情境。填寫的內容會送給 Google。"
+    else -> "要先在設定頁存 Grok 或 Gemini 金鑰"
+}
+
+@Composable
+private fun GeminiSearchEntryPointWebView(html: String) {
+    val context = LocalContext.current
+    AndroidView(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp, max = 140.dp),
+        factory = { ctx ->
+            WebView(ctx).apply {
+                settings.javaScriptEnabled = false
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.domStorageEnabled = false
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean {
+                        val target = request?.url?.toString() ?: return true
+                        openExternalHttpUrl(context, target)
+                        return true
+                    }
+                }
+            }
+        },
+        update = { webView ->
+            if (webView.tag != html) {
+                webView.tag = html
+                webView.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+            }
+        }
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PersonaBuilderDialog(
     editingPersona: PersonaCard?,
     isGenerating: Boolean,
+    research: PersonaResearchUiState,
     onDismiss: () -> Unit,
-    onGenerateAi: (String, String, String, String, AiSpeechStyle, TtsProvider, String, String, VoiceGender?, VoiceAge?) -> Unit,
+    onToggleUseWebResearch: (Boolean) -> Unit,
+    onSelectResearchProvider: (ProviderId) -> Unit,
+    onUpdateResearchNotes: (String) -> Unit,
+    onStartResearch: (String, String) -> Unit,
+    onCancelResearch: () -> Unit,
+    onReturnToResearchForm: () -> Unit,
+    onGenerateAi: (String, String, String, String, AiSpeechStyle, TtsProvider, String, String, VoiceGender?, VoiceAge?, String?) -> Unit,
     onSaveManual: (PersonaCard) -> Unit,
     onSaveEdit: (PersonaCard) -> Unit
 ) {
+    val context = LocalContext.current
     val isEdit = editingPersona != null
-    var title by remember(editingPersona?.uuid) { mutableStateOf(editingPersona?.title ?: "") }
-    var universe by remember(editingPersona?.uuid) { mutableStateOf(editingPersona?.universeOrScene ?: "魔戒中土世界") }
-    var userRole by remember(editingPersona?.uuid) { mutableStateOf(editingPersona?.userRole ?: "甘道夫") }
-    var aiRole by remember(editingPersona?.uuid) { mutableStateOf(editingPersona?.aiRole ?: "比爾博·巴金斯") }
-    var extra by remember(editingPersona?.uuid) { mutableStateOf(editingPersona?.loreContext ?: "") }
+    var title by rememberSaveable(editingPersona?.uuid) { mutableStateOf(editingPersona?.title ?: "") }
+    var universe by rememberSaveable(editingPersona?.uuid) { mutableStateOf(editingPersona?.universeOrScene ?: "魔戒中土世界") }
+    var userRole by rememberSaveable(editingPersona?.uuid) { mutableStateOf(editingPersona?.userRole ?: "甘道夫") }
+    var aiRole by rememberSaveable(editingPersona?.uuid) { mutableStateOf(editingPersona?.aiRole ?: "比爾博·巴金斯") }
+    var extra by rememberSaveable(editingPersona?.uuid) { mutableStateOf(editingPersona?.loreContext ?: "") }
     var style by remember(editingPersona?.uuid) { mutableStateOf(editingPersona?.speechStyle ?: AiSpeechStyle.MODERN_LIGHT_FLAVOR) }
     var ttsProvider by remember(editingPersona?.uuid) { mutableStateOf(editingPersona?.ttsProvider ?: TtsProvider.ANDROID_NATIVE) }
-    var voiceId by remember(editingPersona?.uuid) { mutableStateOf(editingPersona?.cloudVoiceId ?: "") }
-    var accent by remember(editingPersona?.uuid) { mutableStateOf(editingPersona?.nativeAccentTag ?: "en-US") }
+    var voiceId by rememberSaveable(editingPersona?.uuid) { mutableStateOf(editingPersona?.cloudVoiceId ?: "") }
+    var accent by rememberSaveable(editingPersona?.uuid) { mutableStateOf(editingPersona?.nativeAccentTag ?: "en-US") }
     var selectedGender by remember(editingPersona?.uuid) { mutableStateOf(editingPersona?.voiceGender) }
     var selectedAge by remember(editingPersona?.uuid) { mutableStateOf(editingPersona?.voiceAge) }
 
@@ -914,127 +993,381 @@ private fun PersonaBuilderDialog(
         listOf(null to "自動（AI 判斷）") + VoiceAge.entries.map { it to it.labelZh }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (isEdit) "編輯角色卡" else "AI 智慧展開角色卡") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (isEdit) {
-                    OutlinedTextField(title, { title = it }, label = { Text("角色卡名稱") }, singleLine = true)
-                }
-                OutlinedTextField(universe, { universe = it }, label = { Text("作品或場景") }, singleLine = true)
-                OutlinedTextField(userRole, { userRole = it }, label = { Text("我扮演誰") }, singleLine = true)
-                OutlinedTextField(aiRole, { aiRole = it }, label = { Text("AI 扮演誰") }, singleLine = true)
-                OutlinedTextField(extra, { extra = it }, label = { Text(if (isEdit) "背景設定" else "補充情境（選填）") })
+    val hasResearchProviders = research.availableProviders.isNotEmpty()
+    val effectiveProvider = research.selectedProvider ?: research.availableProviders.firstOrNull()
+    val canDismissOutside = research.phase == PersonaResearchPhase.FORM
+    val currentResult = research.result
 
-                LabeledExposedDropdown(
-                    label = "聲音性別",
-                    selectedText = selectedGender?.labelZh ?: "自動（AI 判斷）",
-                    options = genderOptions,
-                    optionLabel = { it.second },
-                    onSelect = { selectedGender = it.first }
-                )
-                LabeledExposedDropdown(
-                    label = "聲音年齡",
-                    selectedText = selectedAge?.labelZh ?: "自動（AI 判斷）",
-                    options = ageOptions,
-                    optionLabel = { it.second },
-                    onSelect = { selectedAge = it.first }
-                )
-                LabeledExposedDropdown(
-                    label = "AI 台詞風格",
-                    selectedText = style.labelZh(),
-                    options = AiSpeechStyle.entries,
-                    optionLabel = { it.labelZh() },
-                    onSelect = { style = it },
-                    fieldTestTag = "persona_style_dropdown"
-                )
-                LabeledExposedDropdown(
-                    label = "綁定語音引擎",
-                    selectedText = ttsProvider.labelZh(),
-                    options = TtsProvider.entries,
-                    optionLabel = { it.labelZh() },
-                    onSelect = { ttsProvider = it },
-                    fieldTestTag = "persona_tts_dropdown"
-                )
-                if (ttsProvider != TtsProvider.ANDROID_NATIVE) {
-                    OutlinedTextField(voiceId, { voiceId = it }, label = { Text("雲端聲音 ID（選填，留空依性別年齡挑選）") }, singleLine = true)
-                } else {
-                    LabeledExposedDropdown(
-                        label = "系統語音口音",
-                        selectedText = accentLabelZh(accent),
-                        options = listOf("en-US", "en-GB", "en-AU"),
-                        optionLabel = { accentLabelZh(it) },
-                        onSelect = { accent = it },
-                        fieldTestTag = "persona_accent_dropdown"
-                    )
+    AlertDialog(
+        onDismissRequest = { if (canDismissOutside) onDismiss() },
+        properties = DialogProperties(dismissOnClickOutside = canDismissOutside),
+        title = {
+            Text(
+                when {
+                    research.phase == PersonaResearchPhase.LOADING -> "上網查資料中"
+                    research.phase == PersonaResearchPhase.RESULT ->
+                        if (currentResult?.viewOnly == true) "Gemini 搜尋結果（唯讀）" else "查到的資料"
+                    isEdit -> "編輯角色卡"
+                    else -> "AI 智慧展開角色卡"
+                }
+            )
+        },
+        text = {
+            when (research.phase) {
+                PersonaResearchPhase.LOADING -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator()
+                        Text(
+                            "正在透過 ${effectiveProvider?.displayLabel() ?: "AI"} 上網查資料...",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+                PersonaResearchPhase.RESULT -> {
+                    val res = currentResult
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "資料來自書評、訪談等網頁，不是書的全文，可能有錯，請先看過",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                        if (!research.errorMessage.isNullOrBlank()) {
+                            Text(
+                                research.errorMessage,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (res != null && res.viewOnly) {
+                            // Read-only verbatim Gemini grounding output; no copy/selection/apply controls.
+                            Text(
+                                text = res.notes,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            if (res.sources.isNotEmpty()) {
+                                HorizontalDivider()
+                                Text("來源", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                res.sources.forEach { src ->
+                                    Text(
+                                        text = src.title.ifBlank { src.displayDomain() },
+                                        color = MaterialTheme.colorScheme.primary,
+                                        textDecoration = TextDecoration.Underline,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.clickable { openExternalHttpUrl(context, src.url) }
+                                    )
+                                }
+                            }
+                            if (!res.searchEntryPointHtml.isNullOrBlank()) {
+                                GeminiSearchEntryPointWebView(res.searchEntryPointHtml)
+                            }
+                            HorizontalDivider()
+                            OutlinedTextField(
+                                value = extra,
+                                onValueChange = { extra = it },
+                                label = { Text(if (isEdit) "背景設定" else "補充情境（選填）") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else if (res != null) {
+                            OutlinedTextField(
+                                value = research.editableNotes,
+                                onValueChange = onUpdateResearchNotes,
+                                label = { Text("查到的重點筆記（可修改）") },
+                                supportingText = if (research.notesTruncated) {
+                                    { Text("超過 $RESEARCH_NOTES_MAX_CHARS 字，已截到前 $RESEARCH_NOTES_MAX_CHARS 字") }
+                                } else null,
+                                minLines = 5,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (res.sources.isNotEmpty()) {
+                                Text("來源", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                res.sources.forEach { src ->
+                                    Text(
+                                        text = src.displayDomain(),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        textDecoration = TextDecoration.Underline,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.clickable { openExternalHttpUrl(context, src.url) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                PersonaResearchPhase.FORM -> {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isEdit) {
+                            OutlinedTextField(title, { title = it }, label = { Text("角色卡名稱") }, singleLine = true)
+                        }
+                        OutlinedTextField(universe, { universe = it }, label = { Text("作品或場景") }, singleLine = true)
+                        OutlinedTextField(userRole, { userRole = it }, label = { Text("我扮演誰") }, singleLine = true)
+                        OutlinedTextField(aiRole, { aiRole = it }, label = { Text("AI 扮演誰") }, singleLine = true)
+                        OutlinedTextField(extra, { extra = it }, label = { Text(if (isEdit) "背景設定" else "補充情境（選填）") })
+
+                        if (!isEdit) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = hasResearchProviders) {
+                                        onToggleUseWebResearch(!research.useWebResearch)
+                                    }
+                            ) {
+                                Checkbox(
+                                    checked = research.useWebResearch,
+                                    onCheckedChange = { onToggleUseWebResearch(it) },
+                                    enabled = hasResearchProviders
+                                )
+                                Text(
+                                    "上網查資料",
+                                    color = if (hasResearchProviders) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                    }
+                                )
+                            }
+                        }
+
+                        if (!hasResearchProviders) {
+                            Text(
+                                "要先在設定頁存 Grok 或 Gemini 金鑰",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            LabeledExposedDropdown(
+                                label = "用誰查",
+                                selectedText = effectiveProvider?.displayLabel() ?: "",
+                                options = research.availableProviders,
+                                optionLabel = { it.displayLabel() },
+                                onSelect = onSelectResearchProvider,
+                                enabled = isEdit || research.useWebResearch,
+                                fieldTestTag = "persona_research_provider_dropdown"
+                            )
+                            Text(
+                                researchProviderHintZh(effectiveProvider),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (isEdit) {
+                                OutlinedButton(
+                                    onClick = { onStartResearch(universe, extra) },
+                                    enabled = universe.isNotBlank() && aiRole.isNotBlank()
+                                ) {
+                                    Text("上網重查")
+                                }
+                            }
+                        }
+
+                        if (!research.errorMessage.isNullOrBlank()) {
+                            Text(
+                                research.errorMessage,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        LabeledExposedDropdown(
+                            label = "聲音性別",
+                            selectedText = selectedGender?.labelZh ?: "自動（AI 判斷）",
+                            options = genderOptions,
+                            optionLabel = { it.second },
+                            onSelect = { selectedGender = it.first }
+                        )
+                        LabeledExposedDropdown(
+                            label = "聲音年齡",
+                            selectedText = selectedAge?.labelZh ?: "自動（AI 判斷）",
+                            options = ageOptions,
+                            optionLabel = { it.second },
+                            onSelect = { selectedAge = it.first }
+                        )
+                        LabeledExposedDropdown(
+                            label = "AI 台詞風格",
+                            selectedText = style.labelZh(),
+                            options = AiSpeechStyle.entries,
+                            optionLabel = { it.labelZh() },
+                            onSelect = { style = it },
+                            fieldTestTag = "persona_style_dropdown"
+                        )
+                        LabeledExposedDropdown(
+                            label = "綁定語音引擎",
+                            selectedText = ttsProvider.labelZh(),
+                            options = TtsProvider.entries,
+                            optionLabel = { it.labelZh() },
+                            onSelect = { ttsProvider = it },
+                            fieldTestTag = "persona_tts_dropdown"
+                        )
+                        if (ttsProvider != TtsProvider.ANDROID_NATIVE) {
+                            OutlinedTextField(voiceId, { voiceId = it }, label = { Text("雲端聲音 ID（選填，留空依性別年齡挑選）") }, singleLine = true)
+                        } else {
+                            LabeledExposedDropdown(
+                                label = "系統語音口音",
+                                selectedText = accentLabelZh(accent),
+                                options = listOf("en-US", "en-GB", "en-AU"),
+                                optionLabel = { accentLabelZh(it) },
+                                onSelect = { accent = it },
+                                fieldTestTag = "persona_accent_dropdown"
+                            )
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
-            if (editingPersona != null) {
-                Button(
-                    onClick = {
-                        onSaveEdit(
-                            editingPersona.copy(
-                                title = title.ifBlank { editingPersona.title },
-                                universeOrScene = universe.ifBlank { editingPersona.universeOrScene },
-                                userRole = userRole.ifBlank { editingPersona.userRole },
-                                aiRole = aiRole.ifBlank { editingPersona.aiRole },
-                                loreContext = extra.ifBlank { editingPersona.loreContext },
-                                speechStyle = style,
-                                ttsProvider = ttsProvider,
-                                cloudVoiceId = voiceId.trim(),
-                                nativeAccentTag = accent,
-                                voiceGender = selectedGender ?: editingPersona.voiceGender,
-                                voiceAge = selectedAge ?: editingPersona.voiceAge
-                            )
-                        )
-                    },
-                    enabled = universe.isNotBlank() && aiRole.isNotBlank()
-                ) {
-                    Text("儲存變更")
+            when (research.phase) {
+                PersonaResearchPhase.LOADING -> {
+                    TextButton(onClick = onCancelResearch) { Text("取消") }
                 }
-            } else {
-                Button(
-                    onClick = { onGenerateAi(universe, userRole, aiRole, extra, style, ttsProvider, voiceId, accent, selectedGender, selectedAge) },
-                    enabled = !isGenerating && universe.isNotBlank() && aiRole.isNotBlank()
-                ) {
-                    Text(if (isGenerating) "生成中..." else "AI 自動展開")
+                PersonaResearchPhase.RESULT -> {
+                    val res = currentResult
+                    if (res != null && res.viewOnly) {
+                        if (!isEdit) {
+                            Button(
+                                onClick = {
+                                    onGenerateAi(
+                                        universe, userRole, aiRole, extra, style,
+                                        ttsProvider, voiceId, accent, selectedGender, selectedAge, null
+                                    )
+                                },
+                                enabled = !isGenerating && universe.isNotBlank() && aiRole.isNotBlank()
+                            ) {
+                                Text(if (isGenerating) "生成中..." else "AI 自動展開")
+                            }
+                        }
+                    } else if (res != null) {
+                        if (isEdit) {
+                            Button(
+                                onClick = {
+                                    extra = applyResearchNotesToLore(extra, research.editableNotes)
+                                    onReturnToResearchForm()
+                                }
+                            ) {
+                                Text("套用")
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    onGenerateAi(
+                                        universe, userRole, aiRole, extra, style,
+                                        ttsProvider, voiceId, accent, selectedGender, selectedAge,
+                                        research.editableNotes
+                                    )
+                                },
+                                enabled = !isGenerating && universe.isNotBlank() && aiRole.isNotBlank()
+                            ) {
+                                Text(if (isGenerating) "生成中..." else "用這份資料建卡")
+                            }
+                        }
+                    }
+                }
+                PersonaResearchPhase.FORM -> {
+                    if (editingPersona != null) {
+                        Button(
+                            onClick = {
+                                onSaveEdit(
+                                    editingPersona.copy(
+                                        title = title.ifBlank { editingPersona.title },
+                                        universeOrScene = universe.ifBlank { editingPersona.universeOrScene },
+                                        userRole = userRole.ifBlank { editingPersona.userRole },
+                                        aiRole = aiRole.ifBlank { editingPersona.aiRole },
+                                        loreContext = extra.ifBlank { editingPersona.loreContext },
+                                        speechStyle = style,
+                                        ttsProvider = ttsProvider,
+                                        cloudVoiceId = voiceId.trim(),
+                                        nativeAccentTag = accent,
+                                        voiceGender = selectedGender ?: editingPersona.voiceGender,
+                                        voiceAge = selectedAge ?: editingPersona.voiceAge
+                                    )
+                                )
+                            },
+                            enabled = universe.isNotBlank() && aiRole.isNotBlank()
+                        ) {
+                            Text("儲存變更")
+                        }
+                    } else if (research.useWebResearch && hasResearchProviders) {
+                        Button(
+                            onClick = { onStartResearch(universe, extra) },
+                            enabled = !isGenerating && universe.isNotBlank() && aiRole.isNotBlank()
+                        ) {
+                            Text("上網查資料")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                onGenerateAi(
+                                    universe, userRole, aiRole, extra, style,
+                                    ttsProvider, voiceId, accent, selectedGender, selectedAge, null
+                                )
+                            },
+                            enabled = !isGenerating && universe.isNotBlank() && aiRole.isNotBlank()
+                        ) {
+                            Text(if (isGenerating) "生成中..." else "AI 自動展開")
+                        }
+                    }
                 }
             }
         },
         dismissButton = {
-            Row {
-                if (!isEdit) {
-                    TextButton(onClick = {
-                        onSaveManual(
-                            PersonaCard(
-                                title = "$universe：$userRole vs $aiRole",
-                                universeOrScene = universe,
-                                userRole = userRole,
-                                aiRole = aiRole,
-                                loreContext = extra.ifBlank { universe },
-                                aiPersonality = "自然生動符合角色",
-                                openingLine = "Hello there! Nice to meet you in $universe.",
-                                missions = listOf(
-                                    MissionDef("m1", "以英文開場互動"),
-                                    MissionDef("m2", "推進場景主要話題")
-                                ),
-                                speechStyle = style,
-                                ttsProvider = ttsProvider,
-                                cloudVoiceId = voiceId.trim(),
-                                nativeAccentTag = accent,
-                                voiceGender = selectedGender ?: VoiceGender.NEUTRAL,
-                                voiceAge = selectedAge ?: VoiceAge.ADULT
-                            )
-                        )
-                    }) { Text("直接建立") }
+            when (research.phase) {
+                PersonaResearchPhase.LOADING -> {}
+                PersonaResearchPhase.RESULT -> {
+                    Row {
+                        TextButton(
+                            onClick = { onStartResearch(universe, extra) },
+                            enabled = !isGenerating && universe.isNotBlank() && aiRole.isNotBlank()
+                        ) { Text("重查") }
+                        TextButton(
+                            onClick = onReturnToResearchForm,
+                            enabled = !isGenerating
+                        ) { Text("返回") }
+                    }
                 }
-                TextButton(onClick = onDismiss) { Text("取消") }
+                PersonaResearchPhase.FORM -> {
+                    Row {
+                        if (!isEdit) {
+                            TextButton(onClick = {
+                                onSaveManual(
+                                    PersonaCard(
+                                        title = "$universe：$userRole vs $aiRole",
+                                        universeOrScene = universe,
+                                        userRole = userRole,
+                                        aiRole = aiRole,
+                                        loreContext = extra.ifBlank { universe },
+                                        aiPersonality = "自然生動符合角色",
+                                        openingLine = "Hello there! Nice to meet you in $universe.",
+                                        missions = listOf(
+                                            MissionDef("m1", "以英文開場互動"),
+                                            MissionDef("m2", "推進場景主要話題")
+                                        ),
+                                        speechStyle = style,
+                                        ttsProvider = ttsProvider,
+                                        cloudVoiceId = voiceId.trim(),
+                                        nativeAccentTag = accent,
+                                        voiceGender = selectedGender ?: VoiceGender.NEUTRAL,
+                                        voiceAge = selectedAge ?: VoiceAge.ADULT
+                                    )
+                                )
+                            }) { Text("直接建立") }
+                        }
+                        TextButton(onClick = onDismiss) { Text("取消") }
+                    }
+                }
             }
         }
     )

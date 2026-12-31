@@ -69,8 +69,27 @@ enum class SchemaKind {
     IELTS_TURN_EVAL,
     EXAM_SUMMARY,
     TOEIC_AGENDA_GEN,
-    PROBE_HELLO
+    PROBE_HELLO,
+    WEB_RESEARCH
 }
+
+const val WEB_RESEARCH_OPERATION_TYPE = "PERSONA_WEB_RESEARCH"
+const val XAI_WEB_RESEARCH_MODEL = "grok-4.20-0309-non-reasoning"
+const val GEMINI_WEB_RESEARCH_MODEL = "gemini-3.8-flash"
+const val GEMINI_WEB_SEARCH_429_MESSAGE_ZH =
+    "Gemini 搜尋被拒：額度用完，或這把金鑰的專案不能用搜尋。請到 Google AI Studio 查看，或改用 Grok 查。"
+
+data class WebSource(
+    val url: String,
+    val title: String = ""
+)
+
+data class WebResearch(
+    val notes: String,
+    val sources: List<WebSource> = emptyList(),
+    val searchEntryPointHtml: String? = null,
+    val viewOnly: Boolean = false
+)
 
 data class LlmRequest(
     val providerId: ProviderId,
@@ -90,7 +109,8 @@ data class LlmUsage(
     val cachedTokens: Int? = null,
     val outputTokens: Int? = null,
     val thinkingTokens: Int? = null,
-    val audioSeconds: Double? = null
+    val audioSeconds: Double? = null,
+    val exactCostUsd: Double? = null
 )
 
 sealed interface LlmResult<out T> {
@@ -146,6 +166,9 @@ interface LlmProvider {
     val capabilities: ProviderCapabilities
 
     suspend fun generateRawStructured(request: LlmRequest, apiKey: String): LlmResult<String>
+
+    suspend fun researchWeb(request: LlmRequest, apiKey: String): LlmResult<WebResearch> =
+        LlmResult.AuthError("${providerId.name} 不支援上網查資料", newUuid())
 
     suspend fun transcribeAudio(
         audioFile: File,
